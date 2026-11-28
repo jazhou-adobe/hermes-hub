@@ -17,7 +17,7 @@ Decided in [How does a Design Review relate to Rounds?](https://github.com/jazho
 
 ## Consequences
 
-- **One pending Revision per Design Review.** Changing it while it is pending is a Supersede, which carries the Draft over with pins re-matched by anchor. After Send, the next Revision is a new Round naming the same Design Review.
+- **One pending Revision per Design Review.** Changing it while it is pending is a Supersede, which carries that Revision's verdicts, pick and scores over; comments carry by page/state. After Send, the next Revision is a new Round naming the same Design Review.
 - **Design Questions only take `wait`.** Advisors skip them.
-- **Dismiss, redirect and Agent cancel end only that Revision.** The Design Review stays Open. Only an overall approve or reject verdict, or Close by the Human or an Agent, ends it, and a later Revision reopens it.
+- **Dismiss, redirect and Agent cancel end only that Revision.** The Design Review stays Open. Draft comments stay on the Design Review and go out with the next Send; only the verdicts, pick and scores of a Revision that ends without Send are kept as Not sent. Only an overall approve or reject verdict, or Close by the Human or an Agent, ends the Design Review, and a later Revision reopens it. An overall approve does not wait on open comments or page/state verdicts (see [ADR 0003](0003-design-review-feedback-v1.md)).
 - **The Answer carries the to-do list.** A Revision's Answer includes every comment still open, so the Agent never needs a second call to see them.

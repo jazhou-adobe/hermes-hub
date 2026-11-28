@@ -147,3 +147,23 @@ _Avoid_: tunnel
 **Prune**:
 Deleting a superseded Revision's Contents after the retention window while keeping its feedback; the latest Revision of a Design Review and any Revision with an Approve are never pruned.
 _Avoid_: purge, delete
+
+**Comment**:
+The Human's remark on one page × state of a Design Review (optionally one variant), kept with its history across Revisions until the Agent resolves or declines it or the Human withdraws it.
+_Avoid_: pin, annotation, note
+
+**Verdict**:
+The Human's approve or reject on one page × state, or on the whole Design Review (overall); a page × state verdict never waits on open Comments.
+_Avoid_: decision, status, Outcome
+
+**Pick**:
+The variant the Human chooses in a Revision, or a mix of variants with a note.
+_Avoid_: selection, winner
+
+**Rubric**:
+The criteria and integer scale an Agent defines on a Revision for the Human's optional scores.
+_Avoid_: scorecard, preset
+
+**Carry**:
+The Agent's entry in its next Revision saying it resolved, declined or replied to one Comment, with a note.
+_Avoid_: fix list, response
