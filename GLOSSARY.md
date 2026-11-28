@@ -131,3 +131,19 @@ _Avoid_: review question, design attachment
 **In review / Open / Approved / Rejected / Closed**:
 A Design Review's status: In review while a Revision is Pending; Open when none is Pending and it has not ended; Approved or Rejected by the Human's overall verdict; Closed when the Human or an Agent ends it without a verdict. A later Revision reopens an Approved, Rejected or Closed Design Review.
 _Avoid_: done, finished, accepted
+
+**Contents**:
+The files of a Revision that the Hub copied and keeps, served to the Command Center isolated from the Hub.
+_Avoid_: attachment, upload, artifact
+
+**Dev-server source**:
+A Revision shown from an Agent's running local dev server instead of stored Contents.
+_Avoid_: live URL (Live is Agent liveness)
+
+**Preview proxy**:
+The Hub's own port for one dev server, through which the Command Center frames it isolated from the Hub.
+_Avoid_: tunnel
+
+**Prune**:
+Deleting a superseded Revision's Contents after the retention window while keeping its feedback; the latest Revision of a Design Review and any Revision with an Approve are never pruned.
+_Avoid_: purge, delete
