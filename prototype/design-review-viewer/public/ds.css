@@ -1,0 +1,7 @@
+/* The Command Center's design-system imports, in the adoption order of web/src/app.css, served from web/design-system. */
+@layer components, base;
+@import '/ds/base.css';
+@import '/ds/fonts.css';
+@import '/ds/tokens/themes.css';
+@import '/ds/preview/hermes-components.css' layer(components);
+@import '/ds/tokens/worlds/flight-director.css';

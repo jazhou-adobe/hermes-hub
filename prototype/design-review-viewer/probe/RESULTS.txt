@@ -1,0 +1,53 @@
+## chrome (installed) 158.0.8127.89
+theme sandboxed emulated=null  iframe color-scheme=unset -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme sandboxed emulated=null  iframe color-scheme=light -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme sandboxed emulated=null  iframe color-scheme=dark  -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme same-origin no sandbox (control) emulated=null  iframe color-scheme=unset -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=null  iframe color-scheme=light -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=null  iframe color-scheme=dark  -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme sandboxed emulated=light iframe color-scheme=unset -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme sandboxed emulated=light iframe color-scheme=light -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme sandboxed emulated=light iframe color-scheme=dark  -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme same-origin no sandbox (control) emulated=light iframe color-scheme=unset -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=light iframe color-scheme=light -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=light iframe color-scheme=dark  -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme sandboxed emulated=dark  iframe color-scheme=unset -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme sandboxed emulated=dark  iframe color-scheme=light -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme sandboxed emulated=dark  iframe color-scheme=dark  -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme same-origin no sandbox (control) emulated=dark  iframe color-scheme=unset -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=dark  iframe color-scheme=light -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=dark  iframe color-scheme=dark  -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+live toggle (emulated=null) light->dark->light: change events [true,false] (want [true,false])
+live toggle (emulated=light) light->dark->light: change events [] (want [true,false])
+inject before <meta CSP> (csp.html): injected ran=true, design inline script ran=false
+inject before <meta CSP> (csp-nonce.html): injected ran=true, design inline script ran=false
+popups sandbox="allow-scripts": window.open -> null; new pages opened (link + open): 0
+popups sandbox="allow-scripts allow-popups": window.open -> object; new pages opened (link + open): 2
+popups sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox": window.open -> object; new pages opened (link + open): 2
+## chromium headless shell: launch failed: launch: Executable doesn't exist at /Users/jazhou/Library/Caches/ms-playwright/chromium_headless_shell-1237/chrome-headless-shell-mac-arm64/chrome-headless-shell
+## webkit 26.5
+theme sandboxed emulated=null  iframe color-scheme=unset -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme sandboxed emulated=null  iframe color-scheme=light -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme sandboxed emulated=null  iframe color-scheme=dark  -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme same-origin no sandbox (control) emulated=null  iframe color-scheme=unset -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=null  iframe color-scheme=light -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=null  iframe color-scheme=dark  -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme sandboxed emulated=light iframe color-scheme=unset -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme sandboxed emulated=light iframe color-scheme=light -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme sandboxed emulated=light iframe color-scheme=dark  -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme same-origin no sandbox (control) emulated=light iframe color-scheme=unset -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=light iframe color-scheme=light -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=light iframe color-scheme=dark  -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme sandboxed emulated=dark  iframe color-scheme=unset -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme sandboxed emulated=dark  iframe color-scheme=light -> frame prefers dark: false  (origin null, localStorage SecurityError)
+theme sandboxed emulated=dark  iframe color-scheme=dark  -> frame prefers dark: true  (origin null, localStorage SecurityError)
+theme same-origin no sandbox (control) emulated=dark  iframe color-scheme=unset -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=dark  iframe color-scheme=light -> frame prefers dark: false  (origin http://127.0.0.1:64030, localStorage ok)
+theme same-origin no sandbox (control) emulated=dark  iframe color-scheme=dark  -> frame prefers dark: true  (origin http://127.0.0.1:64030, localStorage ok)
+live toggle (emulated=null) light->dark->light: change events [true,false] (want [true,false])
+live toggle (emulated=light) light->dark->light: change events [true,false] (want [true,false])
+inject before <meta CSP> (csp.html): injected ran=true, design inline script ran=false
+inject before <meta CSP> (csp-nonce.html): injected ran=true, design inline script ran=false
+popups sandbox="allow-scripts": window.open -> null; new pages opened (link + open): 0
+popups sandbox="allow-scripts allow-popups": window.open -> object; new pages opened (link + open): 2
+popups sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox": window.open -> object; new pages opened (link + open): 2

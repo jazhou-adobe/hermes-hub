@@ -1,0 +1,28 @@
+<!doctype html>
+<!--
+  PROTOTYPE · THROWAWAY · not production code.
+  Question (hermes-hub#54): how should the Command Center's Design Review viewer look and behave?
+  Three layouts of the same viewer behind the picker (1 Rail · 2 Sheet · 3 Board). Run: bun prototype/design-review-viewer/server.ts
+-->
+<html lang="en" data-theme="hermes-flight-director">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hermes Hub · Design Review viewer prototype</title>
+    <link rel="stylesheet" href="/ds.css" />
+    <link rel="stylesheet" href="/proto.css" />
+  </head>
+  <body>
+    <div id="device">
+      <div id="app"></div>
+      <div id="stage-layer" hidden></div>
+    </div>
+    <nav class="proto-picker" aria-label="Prototype variants" data-position="top">
+      <span class="proto-picker-highlight" aria-hidden="true"></span>
+      <button class="proto-picker-item" data-active aria-current="true">Rail</button>
+      <button class="proto-picker-item">Sheet</button>
+      <button class="proto-picker-item">Board</button>
+    </nav>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

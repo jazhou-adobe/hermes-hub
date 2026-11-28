@@ -1,0 +1,14 @@
+## chrome 158.0.8127.89 (OS prefers dark: true)
+opaque, host root dark, iframe unset             -> frame prefers dark: true
+opaque, host root dark, iframe normal            -> frame prefers dark: true
+opaque, host root dark, iframe light             -> frame prefers dark: false
+opaque, host root dark, iframe "light dark"      -> frame prefers dark: true
+cross-origin allow-same-origin, iframe dark      -> frame prefers dark: true
+cross-origin allow-same-origin, iframe light     -> frame prefers dark: false
+## webkit 26.5 (OS prefers dark: true)
+opaque, host root dark, iframe unset             -> frame prefers dark: true
+opaque, host root dark, iframe normal            -> frame prefers dark: false
+opaque, host root dark, iframe light             -> frame prefers dark: false
+opaque, host root dark, iframe "light dark"      -> frame prefers dark: true
+cross-origin allow-same-origin, iframe dark      -> frame prefers dark: true
+cross-origin allow-same-origin, iframe light     -> frame prefers dark: false
