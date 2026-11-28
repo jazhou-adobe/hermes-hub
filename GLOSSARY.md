@@ -121,12 +121,12 @@ The Human's judgment of HTML designs (approve or reject, pick a variant, comment
 _Avoid_: review (alone), proof, board, mockup
 
 **Revision**:
-One submitted version of a Design Review's content, sent to the Hub as a Round carrying exactly one Design Question; a Design Review has at most one Pending Revision, and the Human sends feedback and verdicts on each Revision once.
+One submitted version of a Design Review's content, sent through its own door as a Revision document; a Design Review has at most one Pending Revision, and the Human sends feedback and verdicts on each Revision once.
 _Avoid_: version, iteration, draft
 
-**Design Question**:
-The Question in a Revision's Round that carries the designs to judge; it only ever waits for the Human, never Locks by policy, and may sit alongside ordinary Questions.
-_Avoid_: review question, design attachment
+**Revision document**:
+What an Agent submits for one Revision: its source, its pages × states × variants, which of them changed, its Carries and its Rubric.
+_Avoid_: manifest (only the CLI's input file), design Question
 
 **In review / Open / Approved / Rejected / Closed**:
 A Design Review's status: In review while a Revision is Pending; Open when none is Pending and it has not ended; Approved or Rejected by the Human's overall verdict; Closed when the Human or an Agent ends it without a verdict. A later Revision reopens an Approved, Rejected or Closed Design Review.
