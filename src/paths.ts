@@ -28,5 +28,7 @@ export const backupsDir = () => join(hubHome(), "backups");
 export const projectsPath = () => join(hubHome(), "projects.json");
 /** Remote access credentials (security spec), written by `hermes-hub password`. */
 export const remoteAuthPath = () => join(hubHome(), "remote-auth.json");
+/** Revision Contents (revision-contents spec §3): `contents/sha256/<ab>/<hash>` and `contents/tmp/`. */
+export const contentsDir = () => join(hubHome(), "contents");
 /** The Hub Skill as shipped in this clone (hub-skill spec, Packaging). */
 export const SKILL_SOURCE = join(CLONE_ROOT, "skill", "hermes-hub");

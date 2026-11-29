@@ -55,6 +55,15 @@ hermes-hub inbox --format json
 hermes-hub watch                                                      # one ANSWER line per ended Round, live
 ```
 
+Ask the Human to review an HTML design (a **Design Review**; [spec](docs/specs/design-review.md)). The Hub copies the file, shows it in a sandboxed frame on a Feed card, and the Human sends an overall verdict; the Answer is one `hermes.answer/v2` line:
+
+```bash
+hermes-hub review submit design/pricing.html --title "Pricing page" --out answer.json
+# ROUND r_… http://127.0.0.1:4747/rounds/r_… design_review=dr_… revision=1
+```
+
+So far this takes one self-contained `.html` file per Design Review (build slice R1); further Revisions, bundles, screenshots, dev servers, comments and the full viewer land with the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2), and fields they need are refused as "not supported yet" until then.
+
 The Command Center lives at the Hub's URL: the Feed (`/`), Round detail (`/rounds/<id>`), the answered log (`/log`), Agents with Lanes (`/agents`) and Settings (`/settings`). Press `?` there for the key map.
 
 ### Other devices (iPad, another computer)

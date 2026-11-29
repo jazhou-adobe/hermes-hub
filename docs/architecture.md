@@ -32,7 +32,7 @@ flowchart LR
   end
 
   DB[("SQLite hub.db<br/>sessions, rounds, question_deadlines,<br/>advisor_runs, log_fts, settings")]
-  FILES["Data folder: $HERMES_HUB_HOME<br/>or where the Hub started<br/>hub.db, hub.json, hub.lock, config.toml,<br/>projects.json, logs/, backups/"]
+  FILES["Data folder: $HERMES_HUB_HOME<br/>or where the Hub started<br/>hub.db, hub.json, hub.lock, config.toml,<br/>projects.json, contents/, logs/, backups/"]
   ADVPROC["Advisor CLI process<br/>claude, codex, and others"]
 
   CLI -- "HTTP + session token" --> GUARD
@@ -283,3 +283,10 @@ SQLite tables (`src/db/migrations/`):
 | `advisor_runs` | each Advisor run: trigger, brief, status, capped raw output, parsed Suggestion |
 | `log_fts` | FTS5 text for the answered log, written when a Round ends |
 | `settings` | Command Center live settings, one JSON document per key |
+| `design_reviews` | one row per Design Review: title, status (`in_review`, `open`, `approved`, `rejected`, `closed`) |
+| `revisions` | one row per Revision, keyed by its Round id: Design Review, number, the `hermes.round/v2` document, source kind and path, the `/r/` token, warnings, `got_approve`, `pruned_at` |
+| `revision_files` | each Revision's manifest: path, SHA-256, bytes, content type; the bytes live in `contents/sha256/<ab>/<hash>` |
+
+### Design Reviews (as built so far)
+
+A Revision is a Round with no Questions of its own; its design data sits in `revisions` beside it, so the Feed, waiting, Outcomes, the log and every door treat it like any Round ([design-review spec](specs/design-review.md)). `POST /v1/revisions` (`Engine.submitRevision`) validates the `hermes.round/v2` document against `round.v2.schema.json`, copies the named file into `contents/` (`src/hub/contents.ts`), creates the Design Review and the Round in one transaction, and the Answer is built by `Engine.endRevision` as `hermes.answer/v2`. `/r/<token>/<path>` serves stored files outside the usual guard: no Basic auth or Origin check (the path token is the credential; the design's requests come from an opaque origin), always with the `sandbox` CSP and the Storage shim inserted at the start of `<head>` ([revision-contents spec](specs/revision-contents.md)).

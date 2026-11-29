@@ -14,7 +14,7 @@ import { Engine, type Clock } from "../src/hub/engine.ts";
 import { startServer } from "../src/hub/server.ts";
 import { shimFactory } from "../src/mcp/shim.ts";
 import { PROGRESS_EVERY_MS, TASKS_EXTENSION, WAIT_BOUND_MS, type Timers } from "../src/mcp/tools.ts";
-import type { Answer, Round } from "../src/schema/types.ts";
+import type { AnyAnswer as Answer, Round } from "../src/schema/types.ts";
 
 const MAIN = join(import.meta.dir, "../src/cli/main.ts");
 const AGENT_ENV = /^(HERMES_|PI_|OMPCODE$|CODEX_|CLAUDE|CURSOR_|COPILOT_|AI_AGENT$|AGENT$)/;

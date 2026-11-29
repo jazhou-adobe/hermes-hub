@@ -6,7 +6,7 @@ import { copy, Callsign } from "../feed/Round.tsx";
 import { describeValue, hhmm, hhmmss, plural, projectLabel } from "../format.ts";
 import { Icon } from "../icons.tsx";
 import { linkClick } from "../router.ts";
-import { entryMarkdown, formatSetter, OUTCOME_WORDS } from "./markdown.ts";
+import { entryMarkdown, formatSetter, OUTCOME_WORDS, revisionSummary } from "./markdown.ts";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const OUTCOMES: Outcome[] = ["answered", "dismissed", "redirected", "expired", "cancelled"];
@@ -127,18 +127,26 @@ function LogTable({ label, entries }: { label: string; entries: LogEntry[] }) {
                   </span>
                 </td>
                 <td>
-                  <ul className="hh-log-values">
-                    {round.questions.map((q, i) => {
-                      const qa = answer.questions[q.id];
-                      const draft = entry.draft?.questions?.[q.id]?.value;
-                      return (
-                        <li key={q.id}>
-                          <span className="hh-mono-sm">Q{i + 1}</span> <span>{describeValue(q, qa?.value ?? draft)}</span>{" "}
-                          <span className="hh-body-sm hh-log-setter">· {qa && qa.set_by !== "none" ? formatSetter(qa) : draft != null ? "Draft · Not sent" : "Not set"}</span>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                  {answer.schema === "hermes.answer/v2" ? (
+                    <ul className="hh-log-values">
+                      <li>
+                        <span className="hh-mono-sm">Overall</span> <span>{revisionSummary(answer)}</span>
+                      </li>
+                    </ul>
+                  ) : (
+                    <ul className="hh-log-values">
+                      {round.questions.map((q, i) => {
+                        const qa = answer.questions[q.id];
+                        const draft = entry.draft?.questions?.[q.id]?.value;
+                        return (
+                          <li key={q.id}>
+                            <span className="hh-mono-sm">Q{i + 1}</span> <span>{describeValue(q, qa?.value ?? draft)}</span>{" "}
+                            <span className="hh-body-sm hh-log-setter">· {qa && qa.set_by !== "none" ? formatSetter(qa) : draft != null ? "Draft · Not sent" : "Not set"}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </td>
                 <td>
                   {meta.delivered_at ? (

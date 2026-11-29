@@ -1,14 +1,20 @@
 import Ajv2020, { type ErrorObject } from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
 import schema from "../../docs/specs/round.schema.json" with { type: "json" };
+import revisionSchema from "../../docs/specs/round.v2.schema.json" with { type: "json" };
+import answerV2Schema from "../../docs/specs/answer.v2.schema.json" with { type: "json" };
 
 /** The spec's JSON Schema is the single source of truth for documents. */
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 addFormats(ajv);
 ajv.addSchema(schema);
+ajv.addSchema(revisionSchema);
+ajv.addSchema(answerV2Schema);
 
 const roundValidator = ajv.getSchema(`${schema.$id}#/$defs/Round`)!;
 const answerValidator = ajv.getSchema(`${schema.$id}#/$defs/Answer`)!;
+const revisionValidator = ajv.getSchema(revisionSchema.$id)!;
+const answerV2Validator = ajv.getSchema(answerV2Schema.$id)!;
 
 export interface ValidationIssue {
   pointer: string;
@@ -25,6 +31,16 @@ export function validateRound(doc: unknown): ValidationIssue[] {
 
 export function validateAnswer(doc: unknown): ValidationIssue[] {
   return answerValidator(doc) ? [] : issues(answerValidator.errors);
+}
+
+/** A `hermes.round/v2` document (a Revision; design-review spec). */
+export function validateRevision(doc: unknown): ValidationIssue[] {
+  return revisionValidator(doc) ? [] : issues(revisionValidator.errors);
+}
+
+/** A `hermes.answer/v2` document. */
+export function validateRevisionAnswer(doc: unknown): ValidationIssue[] {
+  return answerV2Validator(doc) ? [] : issues(answerV2Validator.errors);
 }
 
 export interface SessionRequest {
@@ -79,16 +95,42 @@ export const isSendInput = ajv.compile<SendInput>({
   properties: { note: noteSchema, questions: questionInputs },
 });
 
-/** The Human's unsent work on a Round, saved as they type. */
+/** The Human's unsent work on a Round, saved as they type. `design` is a Revision's Round Draft. */
 export interface Draft {
   questions?: Record<string, { value?: unknown; note?: string }>;
   note?: string;
   message?: string;
+  design?: { overall?: { verdict?: "approve" | "reject" | null; note?: string } };
 }
+
+const verdictSchema = { enum: ["approve", "reject", null] };
+const overallInput = {
+  type: "object",
+  properties: { verdict: verdictSchema, note: noteSchema },
+  additionalProperties: false,
+};
 
 export const isDraft = ajv.compile<Draft>({
   type: "object",
-  properties: { questions: questionInputs, note: noteSchema, message: noteSchema },
+  properties: {
+    questions: questionInputs,
+    note: noteSchema,
+    message: noteSchema,
+    design: { type: "object", properties: { overall: overallInput }, additionalProperties: false },
+  },
+  additionalProperties: false,
+});
+
+/** What the Command Center posts when the Human sends a Revision (design-review spec: Verdicts). */
+export interface RevisionSendInput {
+  overall: { verdict: "approve" | "reject" | null; note?: string };
+  note?: string;
+}
+
+export const isRevisionSendInput = ajv.compile<RevisionSendInput>({
+  type: "object",
+  required: ["overall"],
+  properties: { overall: { ...overallInput, required: ["verdict"] }, note: noteSchema },
   additionalProperties: false,
 });
 

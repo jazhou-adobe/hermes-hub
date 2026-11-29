@@ -13,6 +13,10 @@ export interface HubLimits {
   live_ms: number;
   /** A session is Idle (not Gone) while it was seen within this long. */
   idle_ms: number;
+  /** Revision Contents caps (revision-contents spec §2): one file, all files read, file count. */
+  revision_file_bytes: number;
+  revision_bytes: number;
+  revision_files: number;
 }
 
 export interface BackupSettings {
@@ -117,6 +121,9 @@ export const DEFAULT_CONFIG: HubConfig = {
     pending_per_session: LIMITS.pending_per_session,
     live_ms: DEFAULT_LIVE_MS,
     idle_ms: DEFAULT_IDLE_MS,
+    revision_file_bytes: LIMITS.revision_file_bytes,
+    revision_bytes: LIMITS.revision_bytes,
+    revision_files: LIMITS.revision_files,
   },
   backups: { keep: DEFAULT_BACKUPS_KEEP },
   advisors: [],
@@ -128,7 +135,16 @@ function defaultSources(): ConfigSources {
     port: "default",
     host: "default",
     log_level: "default",
-    limits: { attachment_bytes: "default", round_bytes: "default", pending_per_session: "default", live_ms: "default", idle_ms: "default" },
+    limits: {
+      attachment_bytes: "default",
+      round_bytes: "default",
+      pending_per_session: "default",
+      live_ms: "default",
+      idle_ms: "default",
+      revision_file_bytes: "default",
+      revision_bytes: "default",
+      revision_files: "default",
+    },
     backups: { keep: "default" },
     advisors: "default",
     autoAsk: "default",
@@ -215,6 +231,9 @@ export function loadConfigDetailed(path: string): LoadedConfig {
   const pending_per_session = pick(limitsTable, "pending_per_session", DEFAULT_CONFIG.limits.pending_per_session, isPosInt, path, "limits.pending_per_session must be a positive integer");
   const live_ms = pick(limitsTable, "live_ms", DEFAULT_CONFIG.limits.live_ms, isPosInt, path, "limits.live_ms must be a positive integer");
   const idle_ms = pick(limitsTable, "idle_ms", DEFAULT_CONFIG.limits.idle_ms, isPosInt, path, "limits.idle_ms must be a positive integer");
+  const revision_file_bytes = pick(limitsTable, "revision_file_bytes", DEFAULT_CONFIG.limits.revision_file_bytes, isPosInt, path, "limits.revision_file_bytes must be a positive integer");
+  const revision_bytes = pick(limitsTable, "revision_bytes", DEFAULT_CONFIG.limits.revision_bytes, isPosInt, path, "limits.revision_bytes must be a positive integer");
+  const revision_files = pick(limitsTable, "revision_files", DEFAULT_CONFIG.limits.revision_files, isPosInt, path, "limits.revision_files must be a positive integer");
 
   if ("backups" in raw && !isRecord(raw.backups)) throw new Error(`${path}: backups must be a table`);
   const backupsTable = isRecord(raw.backups) ? raw.backups : undefined;
@@ -234,6 +253,9 @@ export function loadConfigDetailed(path: string): LoadedConfig {
         pending_per_session: pending_per_session.value,
         live_ms: live_ms.value,
         idle_ms: idle_ms.value,
+        revision_file_bytes: revision_file_bytes.value,
+        revision_bytes: revision_bytes.value,
+        revision_files: revision_files.value,
       },
       backups: { keep: keep.value },
       advisors,
@@ -249,6 +271,9 @@ export function loadConfigDetailed(path: string): LoadedConfig {
         pending_per_session: pending_per_session.source,
         live_ms: live_ms.source,
         idle_ms: idle_ms.source,
+        revision_file_bytes: revision_file_bytes.source,
+        revision_bytes: revision_bytes.source,
+        revision_files: revision_files.source,
       },
       backups: { keep: keep.source },
       advisors: "advisor" in raw ? "file" : "default",

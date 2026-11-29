@@ -7,18 +7,22 @@ import { HubError } from "../errors.ts";
 import { canonicalJson, hubChecks, oversizedAttachment } from "../schema/checks.ts";
 import { effectivePolicy } from "../schema/policy.ts";
 import { DEFAULT_SETTINGS, mergeSettings, type HubSettings } from "../settings.ts";
-import type { Answer, Outcome, PendingStatus, QuestionValue, Round } from "../schema/types.ts";
+import type { Answer, AnyAnswer, DesignFeedback, Outcome, PendingStatus, QuestionValue, RevisionAnswer, RevisionDoc, RevisionWarning, Round, Verdict } from "../schema/types.ts";
 import {
   isDismissInput,
   isDraft,
   isRedirectInput,
+  isRevisionSendInput,
   isSendInput,
   isSessionRequest,
+  validateRevision,
   validateRound,
   validationIssues,
   type Draft,
   type SessionRequest,
 } from "../schema/validate.ts";
+import { contentsDir } from "../paths.ts";
+import { contentPath, ingest } from "./contents.ts";
 import { VERSION } from "../version.ts";
 import {
   buildPrompt,
@@ -64,6 +68,36 @@ interface RoundRow {
   suggestion: string | null;
 }
 
+/** A Revision beside its Round (design-review spec, revision-contents spec). */
+interface RevisionRow {
+  round_id: string;
+  design_review_id: string;
+  n: number;
+  document: string;
+  source_kind: string;
+  source: string;
+  token: string;
+  warnings: string;
+  total_bytes: number;
+  file_count: number;
+  got_approve: number;
+  pruned_at: string | null;
+}
+
+/** What the Command Center needs to show a Revision: its Design Review and the sandboxed frame. */
+export interface RevisionView {
+  design_review_id: string;
+  /** The Revision number, from 1. */
+  n: number;
+  /** The Design Review's title (the Round's title adds ` · Rev n`). */
+  title: string;
+  status: "in_review" | "open" | "approved" | "rejected" | "closed";
+  source_kind: string;
+  /** `/r/<token>/<entry>`: the first page × state's render, or null once it no longer serves. */
+  frame: string | null;
+  warnings: RevisionWarning[];
+}
+
 interface AdvisorRunRow {
   id: string;
   round_id: string;
@@ -90,7 +124,9 @@ export interface FeedRoundView {
   /** Absolute deadlines of open Questions, by Question id. */
   deadlines: Record<string, string>;
   draft: Draft | null;
-  answer: Answer | null;
+  answer: AnyAnswer | null;
+  /** Set when this Round is a Revision of a Design Review. */
+  revision: RevisionView | null;
   /** Advisor runs for this Round, most recent first (delegation spec: History). */
   advisor_runs: AdvisorRunView[];
   /** The Round's current valid Suggestion, if any (delegation spec). */
@@ -149,7 +185,7 @@ export type HubEvent =
   | { type: "round.created"; view: FeedRoundView }
   | { type: "round.locked"; view: FeedRoundView }
   /** `view` is set when the Round stays in the Feed (ended in place); null when it leaves for the log. */
-  | { type: "round.ended"; round_id: string; answer: Answer; view: FeedRoundView | null }
+  | { type: "round.ended"; round_id: string; answer: AnyAnswer; view: FeedRoundView | null }
   /** A new Round took the place of `replaces`. */
   | { type: "round.superseded"; replaces: string; view: FeedRoundView }
   | { type: "round.removed"; round_id: string }
@@ -190,7 +226,7 @@ export interface LogMeta {
  * and, for a free-text search, the matched snippet with `<mark>` highlights. */
 export interface LogEntry {
   round: Round;
-  answer: Answer;
+  answer: AnyAnswer;
   meta: LogMeta;
   draft: Draft | null;
   snippet?: string;
@@ -225,7 +261,13 @@ export interface Clock {
 }
 
 const systemClock: Clock = { now: () => Date.now() };
-const SUPPORTED_SCHEMAS = ["hermes.round/v1"];
+const SUPPORTED_SCHEMAS = ["hermes.round/v1", "hermes.round/v2"];
+/** Each submit route takes one schema (design-review spec: HTTP). */
+const ROUND_SCHEMA = "hermes.round/v1";
+const REVISION_SCHEMA = "hermes.round/v2";
+/** Fields of a Revision document that later build slices implement; refused until then. */
+const NOT_YET: readonly (keyof RevisionDoc)[] = ["design_review_id", "supersedes", "pages", "variants", "changed", "carry", "rubric", "recommended"];
+const LOCAL_DEV_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):/;
 const ID_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 /** Re-check deadlines at least this often, so a far-off timer never overflows. */
 const MAX_TIMER_MS = 60 * 60_000;
@@ -246,6 +288,24 @@ function newId(prefix: string): string {
   let id = prefix;
   for (const b of bytes) id += ID_ALPHABET[b & 31];
   return id;
+}
+
+/** 128 random bits, base64url: a Revision's `/r/<token>/` (revision-contents spec §4). */
+function newToken(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** Each submit route takes one schema; another known version gets `unsupported_schema` naming the route's own. */
+function routeSchema(doc: unknown, own: string): void {
+  const schema = isObject(doc) ? doc.schema : undefined;
+  if (typeof schema === "string" && /^hermes\.round\/v\d+$/.test(schema) && schema !== own) {
+    const hint = own === REVISION_SCHEMA ? "plain Rounds go to POST /v1/rounds (hermes-hub ask)" : "Revisions go to POST /v1/revisions (hermes-hub review submit)";
+    throw new HubError("unsupported_schema", `this route takes ${own}, not ${schema}; ${hint}`, { supported: [own] });
+  }
 }
 
 /** A tracked, still-running Advisor process; at most one per Round (delegation spec). */
@@ -276,6 +336,8 @@ export class Engine {
     private readonly clock: Clock = systemClock,
     private config: HubConfig = DEFAULT_CONFIG,
     private readonly logger: Logger = noopLogger,
+    /** Where Revision Contents live (revision-contents spec §3). */
+    private readonly contents: string = contentsDir(),
   ) {}
 
   /** Records where `config.toml` was loaded from at start (shown read-only in Settings). */
@@ -403,10 +465,7 @@ export class Engine {
     if (bodyBytes > this.limits.round_bytes) {
       throw new HubError("too_large", `the Round is over ${this.limits.round_bytes} bytes`, { limit: this.limits.round_bytes, pointer: "" });
     }
-    const schema = doc && typeof doc === "object" && "schema" in doc ? doc.schema : undefined;
-    if (typeof schema === "string" && /^hermes\.round\/v\d+$/.test(schema) && !SUPPORTED_SCHEMAS.includes(schema)) {
-      throw new HubError("unsupported_schema", `unsupported schema ${schema}`, { supported: SUPPORTED_SCHEMAS });
-    }
+    routeSchema(doc, ROUND_SCHEMA);
     const schemaErrors = validateRound(doc);
     if (schemaErrors.length) throw new HubError("invalid_round", "the Round does not match hermes.round/v1", { errors: schemaErrors });
     const round = doc as Round; // validated against the schema above
@@ -442,6 +501,11 @@ export class Engine {
       let draft: Draft | null = null;
       if (round.supersedes !== undefined) {
         const old = this.ownRound(session, round.supersedes);
+        if (this.revisionRow(old.id)) {
+          throw new HubError("invalid_round", "a plain Round cannot supersede a Revision", {
+            errors: [{ pointer: "/supersedes", message: "names a Revision; change it with review submit --supersedes" }],
+          });
+        }
         if (old.status !== "pending") {
           throw new HubError("round_ended", `Round ${old.id} has already ended; collect its Answer`, {
             round_id: old.id,
@@ -452,18 +516,7 @@ export class Engine {
         draft = carryDraft(JSON.parse(old.round), parseDraft(old.draft), round);
         events.push(this.end(old, "cancelled", { cancelled_by: "agent", superseded_by: id }));
       }
-      const pending = this.db
-        .query<{ n: number; oldest: string | null }, [string]>(
-          `SELECT count(*) AS n, (SELECT id FROM rounds WHERE session_id = ?1 AND status = 'pending' ORDER BY received_at, rowid LIMIT 1) AS oldest
-           FROM rounds WHERE session_id = ?1 AND status = 'pending'`,
-        )
-        .get(session.id)!;
-      if (pending.n >= this.limits.pending_per_session) {
-        throw new HubError("flood_cap", `this session already has ${pending.n} pending Rounds`, {
-          limit: this.limits.pending_per_session,
-          oldest_round_id: pending.oldest,
-        });
-      }
+      this.checkFloodCap(session);
       const received_at = this.now();
       this.db
         .query(
@@ -493,19 +546,112 @@ export class Engine {
     return { round_id: id, url: this.roundUrl(id), status: "pending", replay: false };
   }
 
+  /**
+   * submitRevision (`POST /v1/revisions`, design-review spec): validates a `hermes.round/v2`
+   * document, copies its source into Contents, creates the Design Review, and stores the Revision as
+   * a Round whose design data lives in `revisions`. Revisions have no idempotency key.
+   */
+  submitRevision(
+    session: SessionRow,
+    doc: unknown,
+    bodyBytes: number,
+  ): { round_id: string; url: string; status: "pending"; design_review_id: string; revision: number; warnings: RevisionWarning[] } {
+    if (bodyBytes > this.limits.round_bytes) {
+      throw new HubError("too_large", `the Revision is over ${this.limits.round_bytes} bytes`, { limit: this.limits.round_bytes, pointer: "" });
+    }
+    routeSchema(doc, REVISION_SCHEMA);
+    // The schema only admits loopback http URLs; a remote or https one gets its own code (Hub check).
+    const url = isObject(doc) && isObject(doc.source) ? doc.source.url : undefined;
+    if (typeof url === "string" && !LOCAL_DEV_URL.test(url)) {
+      const reason = url.startsWith("https:") ? "https" : "remote_url";
+      throw new HubError("unsupported_source", `only local http dev servers are supported, not ${url}`, { pointer: "/source/url", reason });
+    }
+    const schemaErrors = validateRevision(doc);
+    if (schemaErrors.length) throw new HubError("invalid_round", "the Revision does not match hermes.round/v2", { errors: schemaErrors });
+    const rev = doc as RevisionDoc;
+    const notYet = NOT_YET.filter((k) => rev[k] !== undefined).map((k) => ({ pointer: `/${k}`, message: "not supported yet" }));
+    if (notYet.length) throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: notYet });
+
+    this.checkFloodCap(session); // before copying anything; checked again inside the transaction
+    const stored = ingest(rev.source, this.limits, this.contents);
+    const id = newId("r_");
+    const drId = newId("dr_");
+    const n = 1;
+    const title = rev.review_title!; // required on a first Revision by the schema
+    const round: Round = { schema: ROUND_SCHEMA, title: `${title} · Rev ${n}`, ...(rev.context ? { context: rev.context } : {}), questions: [] };
+    const warnings: RevisionWarning[] = [];
+    const events: HubEvent[] = [];
+    this.db.transaction(() => {
+      this.checkFloodCap(session);
+      const received_at = this.now();
+      this.db
+        .query("INSERT INTO design_reviews (id, title, status, created_at, updated_at) VALUES (?, ?, 'in_review', ?, ?)")
+        .run(drId, title, received_at, received_at);
+      this.db
+        .query("INSERT INTO rounds (id, session_id, status, round, received_at, position) VALUES (?, ?, 'pending', ?, ?, ?)")
+        .run(id, session.id, JSON.stringify(round), received_at, this.clock.now());
+      this.db
+        .query(
+          `INSERT INTO revisions (round_id, design_review_id, n, document, source_kind, source, token, warnings, total_bytes, file_count)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(id, drId, n, JSON.stringify(rev), stored.kind, stored.source, newToken(), JSON.stringify(warnings), stored.total_bytes, stored.files.length);
+      const insertFile = this.db.query("INSERT INTO revision_files (round_id, path, sha256, bytes, content_type) VALUES (?, ?, ?, ?, ?)");
+      for (const f of stored.files) insertFile.run(id, f.path, f.sha256, f.bytes, f.content_type);
+      events.push({ type: "round.created", view: this.view(id)! });
+    })();
+    this.logger.log("info", "revision.ingested", { round_id: id, source_kind: stored.kind, files: stored.files.length, bytes: stored.total_bytes });
+    this.emit(events);
+    return { round_id: id, url: this.roundUrl(id), status: "pending", design_review_id: drId, revision: n, warnings };
+  }
+
+  /**
+   * A stored file of the Revision whose token is `token` (revision-contents spec §4), or null: an
+   * unknown token or path, pruned Contents, or a Revision that is no longer its Design Review's latest.
+   */
+  revisionFile(token: string, path: string): { file: string; content_type: string } | null {
+    const rev = this.db.query<RevisionRow, [string]>("SELECT * FROM revisions WHERE token = ?").get(token);
+    if (!rev || rev.pruned_at !== null) return null;
+    const newer = this.db
+      .query<{ n: number }, [string, number]>("SELECT n FROM revisions WHERE design_review_id = ? AND n > ? LIMIT 1")
+      .get(rev.design_review_id, rev.n);
+    if (newer) return null;
+    const lookup = path === "" || path.endsWith("/") ? `${path}index.html` : path;
+    const file = this.db
+      .query<{ sha256: string; content_type: string }, [string, string]>("SELECT sha256, content_type FROM revision_files WHERE round_id = ? AND path = ?")
+      .get(rev.round_id, lookup);
+    return file ? { file: contentPath(this.contents, file.sha256), content_type: file.content_type } : null;
+  }
+
+  /** At most `pending_per_session` pending Rounds (Revisions included) per session (round-lifecycle spec, rule 11). */
+  private checkFloodCap(session: SessionRow): void {
+    const pending = this.db
+      .query<{ n: number; oldest: string | null }, [string]>(
+        `SELECT count(*) AS n, (SELECT id FROM rounds WHERE session_id = ?1 AND status = 'pending' ORDER BY received_at, rowid LIMIT 1) AS oldest
+         FROM rounds WHERE session_id = ?1 AND status = 'pending'`,
+      )
+      .get(session.id)!;
+    if (pending.n >= this.limits.pending_per_session) {
+      throw new HubError("flood_cap", `this session already has ${pending.n} pending Rounds`, {
+        limit: this.limits.pending_per_session,
+        oldest_round_id: pending.oldest,
+      });
+    }
+  }
+
   /** get: pending status with the next deadline, or the Answer once ended. The first Answer returned marks delivery. */
-  get(session: SessionRow, id: string): Answer | PendingStatus {
+  get(session: SessionRow, id: string): AnyAnswer | PendingStatus {
     const row = this.ownRound(session, id);
     if (row.status === "pending") return { status: "pending", next_deadline: this.nextDeadline(id) };
     return this.deliver(row);
   }
 
   /** wait: like get, but holds until the Round ends or `seconds` pass. */
-  wait(session: SessionRow, id: string, seconds: number, signal?: AbortSignal): Promise<Answer | PendingStatus> {
+  wait(session: SessionRow, id: string, seconds: number, signal?: AbortSignal): Promise<AnyAnswer | PendingStatus> {
     const first = this.get(session, id);
     if (!("status" in first)) return Promise.resolve(first);
     this.waiting.set(session.id, (this.waiting.get(session.id) ?? 0) + 1);
-    const { promise, resolve } = Promise.withResolvers<Answer | PendingStatus>();
+    const { promise, resolve } = Promise.withResolvers<AnyAnswer | PendingStatus>();
     const finish = () => {
       clearTimeout(timer);
       off();
@@ -524,7 +670,7 @@ export class Engine {
   }
 
   /** cancel: the Agent cancels its own pending Round. */
-  cancel(session: SessionRow, id: string): Answer {
+  cancel(session: SessionRow, id: string): AnyAnswer {
     const row = this.ownRound(session, id);
     if (row.status !== "pending") {
       throw new HubError("round_ended", `Round ${id} has already ended`, { round_id: id, outcome: row.status });
@@ -536,7 +682,7 @@ export class Engine {
   }
 
   /** inbox: the session's ended, undelivered Answers, oldest first. Returning them marks delivery. */
-  inbox(session: SessionRow, limit: number): Answer[] {
+  inbox(session: SessionRow, limit: number): AnyAnswer[] {
     return this.db
       .query<RoundRow, [string, number]>(
         `SELECT * FROM rounds WHERE session_id = ? AND status <> 'pending' AND delivered_at IS NULL
@@ -552,7 +698,7 @@ export class Engine {
    * and never reused, so no dedicated sequence column is needed. `null` means "nothing yet": a fresh
    * connection listens for new endings only, rather than replaying the session's whole history.
    */
-  eventsSince(session: SessionRow, cursor: number | null): { id: number; answer: Answer }[] {
+  eventsSince(session: SessionRow, cursor: number | null): { id: number; answer: AnyAnswer }[] {
     if (cursor === null) return [];
     return this.db
       .query<RoundRow & { rowid: number }, [string, number]>(
@@ -673,8 +819,14 @@ export class Engine {
     this.emit([{ type: "draft.saved", round_id: id, draft }]);
   }
 
+  /** Whether this Round is a Revision of a Design Review (the Command Center's Send differs). */
+  isRevision(id: string): boolean {
+    return this.revisionRow(id) !== null;
+  }
+
   /** Send: every required open Question needs a value; Locked values stay. Immediate and immutable. */
   send(id: string, input: unknown): Answer {
+    if (this.revisionRow(id)) throw new HubError("invalid_answer", `Round ${id} is a Revision: send its Verdict instead`);
     if (!isSendInput(input)) {
       throw new HubError("invalid_answer", "malformed send request", { errors: validationIssues(isSendInput.errors) });
     }
@@ -703,15 +855,26 @@ export class Engine {
       human[q.id] = { value, ...(given?.note ? { note: given.note } : {}), ...(suggested_by ? { suggested_by } : {}) };
     }
     if (errors.length) throw new HubError("invalid_answer", "the Answer is incomplete or invalid", { errors });
-    return this.humanEnd(row, "answered", { ...(input.note ? { note: input.note } : {}) }, human, true);
+    return this.humanEnd(row, "answered", { ...(input.note ? { note: input.note } : {}) }, human, true) as Answer; // a plain Round always ends with v1
   }
 
-  dismiss(id: string, input: unknown): Answer {
+  /** Send on a Revision (design-review spec): the overall Verdict and its note, plus the Round note. */
+  sendRevision(id: string, input: unknown): RevisionAnswer {
+    if (!this.revisionRow(id)) throw new HubError("not_found", `no Revision ${id}`);
+    if (!isRevisionSendInput(input)) {
+      throw new HubError("invalid_answer", "malformed send request", { errors: validationIssues(isRevisionSendInput.errors) });
+    }
+    const row = this.pendingRow(id);
+    const overall = { verdict: input.overall.verdict, note: input.overall.note?.trim() ? input.overall.note : null };
+    return this.humanEnd(row, "answered", input.note ? { note: input.note } : {}, undefined, true, overall) as RevisionAnswer;
+  }
+
+  dismiss(id: string, input: unknown): AnyAnswer {
     if (!isDismissInput(input)) throw new HubError("invalid_answer", "malformed dismiss request");
     return this.humanEnd(this.pendingRow(id), "dismissed", input.note ? { note: input.note } : {});
   }
 
-  redirect(id: string, input: unknown): Answer {
+  redirect(id: string, input: unknown): AnyAnswer {
     if (!isRedirectInput(input)) throw new HubError("invalid_answer", "Redirect needs a message");
     return this.humanEnd(this.pendingRow(id), "redirected", { message: input.message, ...(input.note ? { note: input.note } : {}) });
   }
@@ -734,6 +897,7 @@ export class Engine {
    */
   askAdvisor(roundId: string, advisorName: string, brief: string | undefined, trigger: "manual" | "auto"): AdvisorRunView {
     const row = this.pendingRow(roundId);
+    if (this.revisionRow(roundId)) throw new HubError("invalid_answer", "Advisors don't review designs: Revisions have no Ask advisor");
     const advisor = this.config.advisors.find((a) => a.name === advisorName);
     if (!advisor) throw new HubError("advisor_not_found", `no Advisor "${advisorName}" in config.toml`);
     this.killRunning(roundId); // one run per Round at a time; a new request cancels the running one
@@ -937,7 +1101,7 @@ export class Engine {
   }
 
   /** The filtered log as `{round, answer, meta}` documents, for Export JSON. */
-  exportLog(filter: LogFilter = {}): { round: Round; answer: Answer; meta: LogMeta }[] {
+  exportLog(filter: LogFilter = {}): { round: Round; answer: AnyAnswer; meta: LogMeta }[] {
     return this.log(filter).map(({ round, answer, meta }) => ({ round, answer, meta }));
   }
 
@@ -1059,9 +1223,13 @@ export class Engine {
     );
   }
 
-  private deliver(row: RoundRow): Answer {
+  private deliver(row: RoundRow): AnyAnswer {
     if (!row.delivered_at) this.db.query("UPDATE rounds SET delivered_at = ? WHERE id = ?").run(this.now(), row.id);
     return JSON.parse(row.answer!);
+  }
+
+  private revisionRow(roundId: string): RevisionRow | null {
+    return this.db.query<RevisionRow, [string]>("SELECT * FROM revisions WHERE round_id = ?").get(roundId);
   }
 
   private humanEnd(
@@ -1070,10 +1238,11 @@ export class Engine {
     extras: Partial<Answer>,
     human?: Record<string, { value: QuestionValue; note?: string; suggested_by?: string }>,
     clearDraft = false,
-  ): Answer {
+    overall?: { verdict: Verdict; note: string | null },
+  ): AnyAnswer {
     const event = this.db.transaction(() => {
       if (clearDraft) this.db.query("UPDATE rounds SET draft = NULL WHERE id = ?").run(row.id);
-      return this.end(row, outcome, extras, human);
+      return this.end(row, outcome, extras, human, overall);
     })();
     this.emit([event]);
     this.schedule();
@@ -1086,18 +1255,23 @@ export class Engine {
     outcome: Outcome,
     extras: Partial<Answer>,
     human?: Record<string, { value: QuestionValue; note?: string; suggested_by?: string }>,
+    /** A Revision's overall Verdict, when the Human sends one. */
+    overall?: { verdict: Verdict; note: string | null },
   ): Extract<HubEvent, { type: "round.ended" }> {
     this.killRunning(row.id); // a run never outlives the Round (delegation spec)
     const round: Round = JSON.parse(row.round);
     const decided_at = this.now();
-    const answer: Answer = {
-      schema: "hermes.answer/v1",
-      round_id: row.id,
-      outcome,
-      ...extras,
-      questions: answerQuestions(round, JSON.parse(row.locks), human),
-      decided_at,
-    };
+    const rev = this.revisionRow(row.id);
+    const answer: AnyAnswer = rev
+      ? this.endRevision(rev, outcome, extras, decided_at, overall)
+      : {
+          schema: "hermes.answer/v1",
+          round_id: row.id,
+          outcome,
+          ...extras,
+          questions: answerQuestions(round, JSON.parse(row.locks), human),
+          decided_at,
+        };
     const removed = LEAVES_FEED[outcome] ? decided_at : null;
     this.db
       .query("UPDATE rounds SET status = ?, answer = ?, decided_at = ?, feed_removed_at = ?, suggestion = NULL WHERE id = ? AND status = 'pending'")
@@ -1105,6 +1279,53 @@ export class Engine {
     this.db.query("DELETE FROM question_deadlines WHERE round_id = ?").run(row.id);
     this.db.query("INSERT INTO log_fts (round_id, text) VALUES (?, ?)").run(row.id, logSearchText(round, answer));
     return { type: "round.ended", round_id: row.id, answer, view: removed ? null : this.view(row.id) };
+  }
+
+  /**
+   * A Revision's `hermes.answer/v2` and the Design Review's new status (design-review spec: Outcomes
+   * per Revision). `design` is filled only when the Human sent.
+   */
+  private endRevision(
+    rev: RevisionRow,
+    outcome: Outcome,
+    extras: Partial<Answer>,
+    decided_at: string,
+    overall?: { verdict: Verdict; note: string | null },
+  ): RevisionAnswer {
+    if (outcome === "expired") throw new Error("a Revision only waits; it never expires");
+    const verdict = overall?.verdict ?? null;
+    const status = outcome === "answered" ? (verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "open") : extras.superseded_by ? "in_review" : "open";
+    this.db.query("UPDATE design_reviews SET status = ?, updated_at = ? WHERE id = ?").run(status, decided_at, rev.design_review_id);
+    if (verdict === "approve") this.db.query("UPDATE revisions SET got_approve = 1 WHERE round_id = ?").run(rev.round_id);
+    const doc: RevisionDoc = JSON.parse(rev.document);
+    let design: DesignFeedback | null = null;
+    if (outcome === "answered") {
+      design = {
+        design_review_id: rev.design_review_id,
+        revision: rev.n,
+        status: status as DesignFeedback["status"],
+        ...(doc.source_ref !== undefined ? { source_ref: doc.source_ref } : {}),
+        overall: { verdict, note: overall?.note ?? null },
+        pick: null,
+        variant_scores: [],
+        // R1: one page `main` with state `default` (pages left out); page × state Verdicts come with R4.
+        scopes: [{ page: "main", state: "default", verdict: null, verdict_revision: null, changed: false, scores: [] }],
+        comments: [],
+        warnings: JSON.parse(rev.warnings),
+      };
+    }
+    const { message, note, cancelled_by, superseded_by } = extras;
+    return {
+      schema: "hermes.answer/v2",
+      round_id: rev.round_id,
+      outcome,
+      ...(message !== undefined ? { message } : {}),
+      ...(note !== undefined ? { note } : {}),
+      ...(cancelled_by !== undefined ? { cancelled_by } : {}),
+      ...(superseded_by !== undefined ? { superseded_by } : {}),
+      decided_at,
+      design,
+    };
   }
 
   private view(id: string, callsigns?: Map<string, string>): FeedRoundView | null {
@@ -1138,13 +1359,32 @@ export class Engine {
       deadlines: Object.fromEntries(deadlines.map((d) => [d.question_id, d.deadline])),
       draft: parseDraft(r.draft),
       answer: r.answer ? JSON.parse(r.answer) : null,
+      revision: this.revisionView(id),
       advisor_runs: advisorRuns,
       suggestion: r.suggestion ? JSON.parse(r.suggestion) : null,
     };
   }
 
+  private revisionView(roundId: string): RevisionView | null {
+    const rev = this.revisionRow(roundId);
+    if (!rev) return null;
+    const dr = this.db.query<{ title: string; status: RevisionView["status"] }, [string]>("SELECT title, status FROM design_reviews WHERE id = ?").get(rev.design_review_id)!;
+    // R1: pages are left out, so the Revision opens on its one stored file.
+    const entry = this.db.query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY rowid LIMIT 1").get(roundId);
+    const serving = entry && this.revisionFile(rev.token, entry.path);
+    return {
+      design_review_id: rev.design_review_id,
+      n: rev.n,
+      title: dr.title,
+      status: dr.status,
+      source_kind: rev.source_kind,
+      frame: serving ? `/r/${rev.token}/${encodeURIComponent(entry.path)}` : null,
+      warnings: JSON.parse(rev.warnings),
+    };
+  }
+
   private toLogEntry(r: RoundRow & { kind: string; session_key: string; label: string | null; cwd: string | null; git: string | null; snippet: string | null }): LogEntry {
-    const answer: Answer = JSON.parse(r.answer!);
+    const answer: AnyAnswer = JSON.parse(r.answer!);
     return {
       round: JSON.parse(r.round),
       answer,
@@ -1203,7 +1443,7 @@ function toAdvisorRunView(row: AdvisorRunRow): AdvisorRunView {
 /** Builds the free-text index for a Round once it ends (answered-log spec): title, context, each
  * Question's prompt/detail, option labels/details, free-text answers, the Human's notes and the
  * redirect message. Attachments are never indexed. */
-function logSearchText(round: Round, answer: Answer): string {
+function logSearchText(round: Round, answer: AnyAnswer): string {
   const parts: string[] = [round.title];
   if (round.context) parts.push(round.context);
   for (const q of round.questions) {
@@ -1215,7 +1455,7 @@ function logSearchText(round: Round, answer: Answer): string {
         if (o.detail) parts.push(o.detail);
       }
     }
-    const qa = answer.questions[q.id];
+    const qa = answer.schema === "hermes.answer/v1" ? answer.questions[q.id] : undefined;
     if (!qa) continue;
     if (qa.note) parts.push(qa.note);
     const v = qa.value;
@@ -1238,6 +1478,8 @@ function logSearchText(round: Round, answer: Answer): string {
     }
   }
   if (answer.note) parts.push(answer.note);
+  // A Revision (design-review spec: In the log): the overall Verdict's note; Comments come with R4.
+  if (answer.schema === "hermes.answer/v2" && answer.design?.overall.note) parts.push(answer.design.overall.note);
   if (answer.message) parts.push(answer.message);
   return parts.join("\n");
 }

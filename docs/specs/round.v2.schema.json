@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://hermes-hub.local/schema/hermes.round.v2.json",
   "title": "Hermes Hub Revision document, hermes.round/v2",
-  "description": "Confirmed 2026-11-29. A hermes.round/v2 document is one Revision of a Design Review, submitted through review submit, hermes_review or POST /v1/revisions. The Hub stores it as a Round holding one design Question. Checks that need Hub state (the Revision number, known Comment ids, variant keys, targets inside the source, caps) are Hub checks in design-review.md, not here.",
+  "description": "Confirmed 2026-11-29. A hermes.round/v2 document is one Revision of a Design Review, submitted through review submit, hermes_review or POST /v1/revisions. The Hub stores it as a Round with no Questions of its own, beside a Revision record. Checks that need Hub state (the Revision number, known Comment ids, variant keys, targets inside the source, caps) are Hub checks in design-review.md, not here.",
   "$ref": "#/$defs/Revision",
   "$defs": {
     "Id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },

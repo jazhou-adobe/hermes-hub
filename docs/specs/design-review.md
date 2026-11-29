@@ -11,7 +11,7 @@ Status: **confirmed by the Human on 2026-11-29**, tickets [How does a Design Rev
 
 ## Model
 
-A **Design Review** is a thin record beside the Rounds. Each **Revision** is an ordinary Round that holds exactly one internal `design` Question. The Round lifecycle gives Revisions waiting, Outcomes, the Feed, Drafts, the log, delivery tracking and MCP Tasks. The record holds what must outlive one immutable Answer: the title, the page × state list, the Comment threads and the status.
+A **Design Review** is a thin record beside the Rounds. Each **Revision** is an ordinary Round with no Questions of its own; its design data (the document, the Contents manifest, the `/r/` token) lives in the Revision record beside it. The Round lifecycle gives Revisions waiting, Outcomes, the Feed, Drafts, the log, delivery tracking and MCP Tasks. The record holds what must outlive one immutable Answer: the title, the page × state list, the Comment threads and the status.
 
 ### The Design Review record (`dr_…`)
 

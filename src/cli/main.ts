@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { parseArgs, type ParseArgsOptionsConfig } from "node:util";
 import { loadConfigDetailed } from "../config.ts";
 import { DowngradeError, migrate, openDb } from "../db/db.ts";
@@ -8,7 +9,7 @@ import { backupNow, manualBackupPath, restoreBackup } from "../hub/backup.ts";
 import { runHub } from "../hub/run.ts";
 import { runningHub } from "../hub/lock.ts";
 import { backupsDir, configPath, dbPath, hubLockPath, remoteAuthPath } from "../paths.ts";
-import type { Answer } from "../schema/types.ts";
+import type { AnyAnswer } from "../schema/types.ts";
 import { serveShim } from "../mcp/shim.ts";
 import { VERSION } from "../version.ts";
 import { HubClient } from "./client.ts";
@@ -32,6 +33,8 @@ const USAGE = `usage: bin/hermes-hub <command>   (run it by path; nothing is ins
   hermes-hub backup [path]           take a backup now (default: backups/hub-manual-<timestamp>.db in the Hub's folder)
   hermes-hub restore <backup>        restore the database from a backup (the Hub must not be running)
   hermes-hub ask <file|-> [--no-wait] [--out <file>] [--supersedes <round-id>] [identity]
+  hermes-hub review submit <path|url> [--title <review title>] [--manifest <file|->] [--source-ref <ref>]
+                           [--no-wait] [--out <file>] [identity]   ask the Human to review an HTML design
   hermes-hub wait <round-id> [--out <file>] [identity]
   hermes-hub cancel <round-id> [identity]
   hermes-hub inbox [--format lines|json] [identity]
@@ -92,7 +95,7 @@ function parse<O extends ParseArgsOptionsConfig>(args: string[], options: O, pos
   return parsed;
 }
 
-function printAnswer(answer: Answer): string {
+function printAnswer(answer: AnyAnswer): string {
   const line = JSON.stringify(answer);
   console.log(`ANSWER ${line}`);
   return line;
@@ -133,6 +136,79 @@ async function ask(args: string[]): Promise<number> {
   const { round_id, url } = await client.submit(round, values.supersedes);
   console.log(`ROUND ${round_id} ${url}`);
   return values["no-wait"] ? 0 : finish(client, round_id, values.out);
+}
+
+/** Fields the positional and flags carry (design-review spec: CLI); the manifest may not repeat them. */
+const FLAG_FIELDS: Record<string, string> = {
+  schema: "(added by the CLI)",
+  source: "the positional <path|url>",
+  design_review_id: "--review",
+  supersedes: "--supersedes",
+  review_title: "--title",
+  source_ref: "--source-ref",
+};
+
+/** `review submit`: builds a `hermes.round/v2` document from the flags and an optional manifest. */
+async function reviewSubmit(args: string[]): Promise<number> {
+  const { values, positionals } = parse(
+    args,
+    {
+      ...identityOptions,
+      manifest: { type: "string" },
+      review: { type: "string" },
+      supersedes: { type: "string" },
+      title: { type: "string" },
+      "source-ref": { type: "string" },
+      out: { type: "string" },
+      "no-wait": { type: "boolean" },
+    },
+    1,
+  );
+  const target = positionals[0]!;
+  // A URL is a Dev-server source; anything else a path, sent absolute (the Hub has no cwd).
+  const source = /^https?:\/\//.test(target) ? { url: target } : { path: resolve(process.cwd(), target) };
+  let manifest: Record<string, unknown> = {};
+  if (values.manifest !== undefined) {
+    let text: string;
+    try {
+      text = values.manifest === "-" ? await Bun.stdin.text() : await Bun.file(values.manifest).text();
+    } catch {
+      throw new UsageError(`cannot read ${values.manifest}`);
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      throw new HubError("invalid_round", `${values.manifest} is not JSON`);
+    }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new UsageError(`${values.manifest} must hold a JSON object`);
+    manifest = parsed as Record<string, unknown>;
+    for (const key of Object.keys(manifest)) {
+      if (key in FLAG_FIELDS) throw new UsageError(`the manifest cannot set ${key}; use ${FLAG_FIELDS[key]}`);
+    }
+  }
+  const doc = {
+    schema: "hermes.round/v2",
+    source,
+    ...manifest,
+    ...(values.review !== undefined ? { design_review_id: values.review } : {}),
+    ...(values.supersedes !== undefined ? { supersedes: values.supersedes } : {}),
+    ...(values.title !== undefined ? { review_title: values.title } : {}),
+    ...(values["source-ref"] !== undefined ? { source_ref: values["source-ref"] } : {}),
+  };
+  const client = await connect(values);
+  const res = await client.submitRevision(doc);
+  console.log(`ROUND ${res.round_id} ${res.url} design_review=${res.design_review_id} revision=${res.revision}`);
+  for (const w of res.warnings) {
+    console.error(`WARN ${w.code} ${w.files.length} files: ${w.files.join(", ")} · use relative URLs (Vite base: './')`);
+  }
+  return values["no-wait"] ? 0 : finish(client, res.round_id, values.out);
+}
+
+async function review(args: string[]): Promise<number> {
+  const [sub, ...rest] = args;
+  if (sub === "submit") return reviewSubmit(rest);
+  throw new UsageError(sub ? `unknown review command ${sub}` : "missing review command (submit)");
 }
 
 async function wait(args: string[]): Promise<number> {
@@ -216,6 +292,9 @@ function runConfig(): number {
       `limits.pending_per_session = ${config.limits.pending_per_session} (${sources.limits.pending_per_session})`,
       `limits.live_ms = ${config.limits.live_ms} (${sources.limits.live_ms})`,
       `limits.idle_ms = ${config.limits.idle_ms} (${sources.limits.idle_ms})`,
+      `limits.revision_file_bytes = ${config.limits.revision_file_bytes} (${sources.limits.revision_file_bytes})`,
+      `limits.revision_bytes = ${config.limits.revision_bytes} (${sources.limits.revision_bytes})`,
+      `limits.revision_files = ${config.limits.revision_files} (${sources.limits.revision_files})`,
       `backups.keep = ${config.backups.keep} (${sources.backups.keep})`,
       `advisor = [${config.advisors.map((a) => a.name).join(", ")}] (${sources.advisors})`,
       `auto_ask = ${config.autoAsk.length} rule(s) (${sources.autoAsk})`,
@@ -347,6 +426,8 @@ async function main(argv: string[]): Promise<number | undefined> {
         return runRestore(rest);
       case "ask":
         return await ask(rest);
+      case "review":
+        return await review(rest);
       case "wait":
         return await wait(rest);
       case "cancel":

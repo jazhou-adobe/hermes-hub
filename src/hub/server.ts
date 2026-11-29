@@ -6,7 +6,8 @@ import { realTimers, type Timers } from "../mcp/tools.ts";
 import { CLONE_ROOT } from "../paths.ts";
 import { hostAllowed, isLoopback, type RemoteAuth } from "./auth.ts";
 import { fileProjects, isProjectRecord } from "../cli/skill.ts";
-import type { Answer, Outcome } from "../schema/types.ts";
+import type { AnyAnswer, Outcome } from "../schema/types.ts";
+import { withStorageShim } from "./contents.ts";
 import type { Engine, HubEvent, LogFilter } from "./engine.ts";
 import { noopLogger, type Logger } from "./log.ts";
 import type { Notifier } from "./notify.ts";
@@ -57,6 +58,21 @@ export interface Network {
 }
 
 const REMOTE_REALM = 'Basic realm="Hermes Hub", charset="UTF-8"';
+
+/**
+ * Headers on every `/r/*` response, 404s included (revision-contents spec §4): an opaque origin even
+ * when opened top-level, CORS for the design's own subresources, and no token in Referer.
+ */
+const REVISION_HEADERS = {
+  "Content-Security-Policy": "sandbox allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox; frame-ancestors 'self'",
+  "Access-Control-Allow-Origin": "*",
+  "Referrer-Policy": "no-referrer",
+  "X-Content-Type-Options": "nosniff",
+} as const;
+
+function revisionResponse(status: number, body: BodyInit | null, contentType = "text/plain; charset=utf-8", extra: Record<string, string> = {}): Response {
+  return new Response(body, { status, headers: { ...REVISION_HEADERS, "Content-Type": contentType, ...extra } });
+}
 
 type Handler<P extends string> = (req: Bun.BunRequest<P>, server: Server<undefined>) => Response | Promise<Response>;
 
@@ -238,6 +254,20 @@ export async function startServer(
 
       // Agent API (transports spec)
       "/v1/hub": { GET: handle(() => Response.json(engine.hubInfo())) },
+      "/v1/revisions": {
+        POST: handle(async (req) => {
+          forbidAdvisor(req);
+          const s = session(req);
+          const text = await req.text();
+          let doc: unknown;
+          try {
+            doc = JSON.parse(text);
+          } catch {
+            throw new HubError("invalid_round", "the body must be JSON");
+          }
+          return Response.json(engine.submitRevision(s, doc, Buffer.byteLength(text)), { status: 201 });
+        }),
+      },
       "/v1/sessions": {
         POST: handle(async (req) => {
           forbidAdvisor(req);
@@ -288,7 +318,7 @@ export async function startServer(
             for (const { id, answer } of engine.eventsSince(s, cursor)) send("round.ended", answer, String(id));
             return engine.subscribe((e: HubEvent) => {
               if (e.type !== "round.ended") return;
-              let answer: Answer;
+              let answer: AnyAnswer;
               try {
                 const result = engine.get(s, e.round_id);
                 if (!("outcome" in result)) return; // defensive: it just ended, so this should never be pending
@@ -337,9 +367,11 @@ export async function startServer(
         }),
       },
       "/cc/rounds/:id/send": {
-        POST: handle<"/cc/rounds/:id/send">(async (req) =>
-          Response.json(engine.send(req.params.id, await jsonBody(req, "invalid_answer"))),
-        ),
+        POST: handle<"/cc/rounds/:id/send">(async (req) => {
+          const input = await jsonBody(req, "invalid_answer");
+          const id = req.params.id;
+          return Response.json(engine.isRevision(id) ? engine.sendRevision(id, input) : engine.send(id, input));
+        }),
       },
       "/cc/rounds/:id/dismiss": {
         POST: handle<"/cc/rounds/:id/dismiss">(async (req) =>
@@ -437,6 +469,41 @@ export async function startServer(
             };
           }),
         ),
+      },
+
+      // Stored Revision Contents (revision-contents spec §4): no Basic auth (the path token is the
+      // credential; an opaque frame never sends one) and no Origin check (its requests carry
+      // `Origin: null`), but the Host allowlist, and refused while remote access is off.
+      "/r/*": async (req, server) => {
+        const path = new URL(req.url).pathname;
+        let res: Response;
+        if (!hostAllowed(req.headers.get("host"), server.port!)) {
+          res = revisionResponse(403, "Host not allowed");
+        } else if (!isLoopback(server.requestIP(req)?.address) && (!network || (await network.auth.check(null)) === "no_password")) {
+          res = revisionResponse(403, "remote access is off until a password is set");
+        } else if (req.method !== "GET" && req.method !== "HEAD") {
+          res = revisionResponse(405, "method not allowed", undefined, { Allow: "GET, HEAD" });
+        } else {
+          const match = /^\/r\/([A-Za-z0-9_-]+)\/(.*)$/.exec(path);
+          let found: { file: string; content_type: string } | null = null;
+          if (match) {
+            try {
+              found = engine.revisionFile(match[1]!, decodeURIComponent(match[2]!));
+            } catch {
+              found = null; // a malformed percent-escape names no file
+            }
+          }
+          if (!found) {
+            res = revisionResponse(404, "not found");
+          } else {
+            const cache = { "Cache-Control": "private, max-age=31536000, immutable" };
+            const bytes = await Bun.file(found.file).bytes();
+            const body = found.content_type.startsWith("text/html") ? withStorageShim(bytes) : bytes;
+            res = revisionResponse(200, req.method === "HEAD" ? null : body, found.content_type, { ...cache, "Content-Length": String(body.byteLength) });
+          }
+        }
+        logger.log("info", "http.request", { method: req.method, path: "/r/…", status: res.status });
+        return res;
       },
     },
     fetch: handle(() => {

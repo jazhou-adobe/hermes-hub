@@ -1,4 +1,5 @@
-/** TypeScript view of docs/specs/round.schema.json (hermes.round/v1, hermes.answer/v1). */
+/** TypeScript view of docs/specs/round.schema.json (hermes.round/v1, hermes.answer/v1) and of
+ * round.v2.schema.json / answer.v2.schema.json (hermes.round/v2, hermes.answer/v2: Design Reviews). */
 
 export type Markdown = string;
 
@@ -121,3 +122,67 @@ export interface PendingStatus {
   status: "pending";
   next_deadline: string | null;
 }
+
+// ── Design Reviews (design-review spec) ────────────────────────────────────
+
+export type Verdict = "approve" | "reject" | null;
+
+/** A `hermes.round/v2` document: one Revision of a Design Review. */
+export interface RevisionDoc {
+  schema: "hermes.round/v2";
+  source: { path: string } | { url: string };
+  design_review_id?: string;
+  review_title?: string;
+  context?: Markdown;
+  variants?: unknown[];
+  pages?: unknown[];
+  changed?: unknown[];
+  carry?: unknown[];
+  rubric?: unknown;
+  source_ref?: string;
+  recommended?: string;
+  supersedes?: string;
+}
+
+export interface RevisionWarning {
+  code: "root_relative_urls";
+  files: string[];
+}
+
+export interface ScopeFeedback {
+  page: string;
+  state: string;
+  verdict: Verdict;
+  verdict_revision: number | null;
+  changed: boolean;
+  scores: { criterion: string; value: number; note?: string }[];
+}
+
+/** The `design` value of an answered Revision (`hermes.answer/v2`). */
+export interface DesignFeedback {
+  design_review_id: string;
+  revision: number;
+  status: "open" | "approved" | "rejected";
+  source_ref?: string;
+  overall: { verdict: Verdict; note: string | null };
+  pick: { variant: string } | { mix: string[]; note: string } | null;
+  variant_scores: { variant: string; criterion: string; value: number; note?: string }[];
+  scopes: ScopeFeedback[];
+  comments: unknown[];
+  warnings: RevisionWarning[];
+}
+
+export interface RevisionAnswer {
+  schema: "hermes.answer/v2";
+  round_id: string;
+  outcome: Exclude<Outcome, "expired">;
+  message?: string;
+  note?: string;
+  decided_at: string;
+  cancelled_by?: "agent" | "human";
+  superseded_by?: string;
+  design: DesignFeedback | null;
+}
+
+/** What every door delivers: a plain Round's Answer or a Revision's; readers branch on `schema`. */
+export type AnyAnswer = Answer | RevisionAnswer;

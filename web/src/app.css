@@ -837,6 +837,30 @@
   }
 }
 
+/* A Revision's design (design-review-viewer spec; R1 shows 1440 px scaled to the card). The iframe
+   keeps its own 1440 px layout width and is scaled down from its top-left corner. */
+.hh-revision-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-4);
+  padding: var(--hh-density-inset);
+}
+
+.hh-design-frame-wrap {
+  position: relative;
+  overflow: hidden;
+  border: var(--hh-border-width-thin) solid var(--hh-border);
+  border-radius: var(--hh-radius-md);
+  background: var(--hh-surface-shelf);
+}
+
+.hh-design-frame {
+  display: block;
+  border: 0;
+  transform-origin: 0 0;
+  background: #fff;
+}
+
 /* Reduced motion wins over every timed rule above, whatever its specificity: the scene stands still, fully revealed. */
 @media (prefers-reduced-motion: reduce) {
   .hh-app-shell[data-nav='shown'] > .hh-app-shell-nav,

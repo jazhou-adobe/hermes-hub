@@ -6,7 +6,7 @@ status: accepted (amended by ADR 0003 and ADR 0004)
 
 The Hub already makes Rounds work end to end: waiting, Outcomes, the Feed, Drafts, the answered log, idempotency, delivery tracking and MCP Tasks, over the CLI, the stdio shim and `/mcp`. Comment threads, however, have to outlive a single immutable Answer.
 
-We therefore store each **Revision** as a Round holding exactly one `design` Question. A thin **Design Review** record (`dr_…`) holds the title, the page × state list, the comment threads and the status. The first Revision creates it implicitly, and any Agent session that names its id may add a Revision. [ADR 0004](0004-design-review-door-round-v2.md) later gave Revisions their own door and the `hermes.round/v2` document: the `design` kind is internal and was never additive in v1, and ordinary Questions do not ride along with a Revision.
+We therefore store each **Revision** as a Round, with its design data in a Revision record beside it. A thin **Design Review** record (`dr_…`) holds the title, the page × state list, the comment threads and the status. The first Revision creates it implicitly, and any Agent session that names its id may add a Revision. [ADR 0004](0004-design-review-door-round-v2.md) later gave Revisions their own door and the `hermes.round/v2` document: the Round has no Questions of its own (there is no `design` kind), and ordinary Questions do not ride along with a Revision.
 
 Decided in [How does a Design Review relate to Rounds?](https://github.com/jazhou-adobe/hermes-hub/issues/50).
 

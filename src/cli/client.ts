@@ -1,6 +1,6 @@
 import { HubError } from "../errors.ts";
-import type { Answer, PendingStatus } from "../schema/types.ts";
-import { validateAnswer, type SessionRequest } from "../schema/validate.ts";
+import type { AnyAnswer, PendingStatus, RevisionWarning } from "../schema/types.ts";
+import { validateAnswer, validateRevisionAnswer, type SessionRequest } from "../schema/validate.ts";
 import { isProjectRecord, type ProjectStore } from "./skill.ts";
 
 const WAIT_SECONDS = 25;
@@ -95,11 +95,21 @@ export class HubClient {
     return { round_id: res.round_id, url: res.url };
   }
 
-  async cancel(roundId: string): Promise<Answer> {
+  /** `POST /v1/revisions` (design-review spec): one Revision of a Design Review. */
+  async submitRevision(doc: unknown): Promise<{ round_id: string; url: string; design_review_id: string; revision: number; warnings: RevisionWarning[] }> {
+    const res = await this.request("POST", "/v1/revisions", doc);
+    if (typeof res.round_id !== "string" || typeof res.url !== "string" || typeof res.design_review_id !== "string" || typeof res.revision !== "number") {
+      throw new HubError("internal", "submit response without round_id, url, design_review_id and revision");
+    }
+    const warnings = Array.isArray(res.warnings) ? (res.warnings as RevisionWarning[]) : [];
+    return { round_id: res.round_id, url: res.url, design_review_id: res.design_review_id, revision: res.revision, warnings };
+  }
+
+  async cancel(roundId: string): Promise<AnyAnswer> {
     return asAnswer(await this.request("POST", `/v1/rounds/${encodeURIComponent(roundId)}/cancel`, {}));
   }
 
-  async inbox(limit = 50): Promise<Answer[]> {
+  async inbox(limit = 50): Promise<AnyAnswer[]> {
     const res = await this.request("GET", `/v1/inbox?limit=${limit}`);
     if (!Array.isArray(res.answers)) throw new HubError("internal", "inbox response without answers");
     return res.answers.map(asAnswer);
@@ -123,7 +133,7 @@ export class HubClient {
   }
 
   /** get, or wait when `waitSeconds` is given (1–55 s, the Hub's window): pending status or the Answer. */
-  async round(roundId: string, waitSeconds?: number, signal?: AbortSignal): Promise<Answer | PendingStatus> {
+  async round(roundId: string, waitSeconds?: number, signal?: AbortSignal): Promise<AnyAnswer | PendingStatus> {
     const query = waitSeconds === undefined ? "" : `?wait=${waitSeconds}`;
     const res = await this.request("GET", `/v1/rounds/${encodeURIComponent(roundId)}${query}`, undefined, signal);
     if (res.status !== "pending") return asAnswer(res);
@@ -134,11 +144,11 @@ export class HubClient {
    * Long-polls until the Round ends. A lost connection is retried with backoff (the Round is safe in
    * the Hub); `hub_unavailable` only after 5 minutes without reaching it.
    */
-  async waitForAnswer(roundId: string): Promise<Answer> {
+  async waitForAnswer(roundId: string): Promise<AnyAnswer> {
     let unreachableSince: number | undefined;
     let backoffMs = 500;
     for (;;) {
-      let res: Answer | PendingStatus;
+      let res: AnyAnswer | PendingStatus;
       try {
         res = await this.round(roundId, WAIT_SECONDS);
       } catch (err) {
@@ -159,7 +169,7 @@ export class HubClient {
    * events: streams the caller's Round endings and hands each one to `onAnswer`, in order. Resolves
    * once the connection closes; the caller decides whether to reconnect.
    */
-  async watch(onAnswer: (answer: Answer) => void, signal?: AbortSignal): Promise<void> {
+  async watch(onAnswer: (answer: AnyAnswer) => void, signal?: AbortSignal): Promise<void> {
     let res: Response;
     try {
       res = await fetch(`${this.baseUrl}/v1/events`, {
@@ -194,8 +204,10 @@ export class HubClient {
   }
 }
 
-function asAnswer(doc: unknown): Answer {
-  const issues = validateAnswer(doc);
+/** Validates against `hermes.answer/v1` or `/v2`, by the document's own `schema`. */
+function asAnswer(doc: unknown): AnyAnswer {
+  const v2 = isRecord(doc) && doc.schema === "hermes.answer/v2";
+  const issues = v2 ? validateRevisionAnswer(doc) : validateAnswer(doc);
   if (issues.length) throw new HubError("internal", `the Hub returned an invalid Answer: ${JSON.stringify(issues)}`);
-  return doc as Answer; // validated against hermes.answer/v1 above
+  return doc as AnyAnswer;
 }

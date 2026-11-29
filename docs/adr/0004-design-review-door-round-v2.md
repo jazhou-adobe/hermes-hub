@@ -19,7 +19,7 @@ Decided in [What is the Agent door for Design Reviews: CLI command, MCP tool and
 
 ## Consequences
 
-- **Amends ADR 0001.** The `design` kind is internal: the Hub stores a Revision as a Round holding one design Question. Ordinary Questions no longer ride along with a Revision; Agents ask them in a plain Round.
+- **Amends ADR 0001.** There is no `design` Question kind at all: the Hub stores a Revision as a Round with no Questions of its own, its design data in a Revision record beside it (corrected 2026-11-29 while building R1: an internal kind would have had to be guarded in every place that walks a Round's Questions). Ordinary Questions no longer ride along with a Revision; Agents ask them in a plain Round.
 - **`hermes.round/v2` means "a Revision", not "the next Round format".** Later additive changes to plain Rounds stay in v1.
 - **Two Answer versions are in flight.** `wait`, `inbox`, `watch`, events and MCP Tasks deliver v1 and v2 Answers side by side, and readers branch on `schema`.
 - **No `idempotency_key` or `policy` on a Revision.** A Revision only waits. A retried submit gets `revision_pending` naming the Round it already made.

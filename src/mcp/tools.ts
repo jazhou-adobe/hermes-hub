@@ -14,7 +14,7 @@ import roundSchema from "../../docs/specs/round.schema.json" with { type: "json"
 import { isRecord } from "../cli/client.ts";
 import type { McpClientInfo, McpMeta } from "../cli/identity.ts";
 import { HubError } from "../errors.ts";
-import type { Answer, PendingStatus } from "../schema/types.ts";
+import type { AnyAnswer, PendingStatus } from "../schema/types.ts";
 import { VERSION } from "../version.ts";
 
 /** How long `hermes_ask` and `hermes_wait` block without Tasks: under Codex's and Cursor's 60 s tool timeout. */
@@ -44,11 +44,11 @@ export const realTimers: Timers = {
 export interface McpDoor {
   /** submit; returns the Round id. */
   submit(round: Record<string, unknown>): Promise<string>;
-  get(id: string): Promise<Answer | PendingStatus>;
+  get(id: string): Promise<AnyAnswer | PendingStatus>;
   /** Holds until the Round ends or `signal` aborts, then returns what get returns. */
-  wait(id: string, signal: AbortSignal): Promise<Answer | PendingStatus>;
-  cancel(id: string): Promise<Answer>;
-  inbox(): Promise<Answer[]>;
+  wait(id: string, signal: AbortSignal): Promise<AnyAnswer | PendingStatus>;
+  cancel(id: string): Promise<AnyAnswer>;
+  inbox(): Promise<AnyAnswer[]>;
 }
 
 /** The identity signals of one MCP request (agent-identity spec, steps 2 and 4). */
@@ -138,11 +138,11 @@ Errors carry a code: invalid_round (fix the Round at each errors[].pointer), too
 
 const text = (s: string) => [{ type: "text" as const, text: s }];
 
-function answerResult(answer: Answer): CallToolResult {
+function answerResult(answer: AnyAnswer): CallToolResult {
   return { content: text(JSON.stringify(answer)), structuredContent: { ...answer } };
 }
 
-function waitResult(id: string, state: Answer | PendingStatus): CallToolResult {
+function waitResult(id: string, state: AnyAnswer | PendingStatus): CallToolResult {
   if (!("status" in state)) return answerResult(state);
   const deadline = state.next_deadline ? ` (next deadline ${state.next_deadline})` : "";
   return {
@@ -207,7 +207,7 @@ export function createMcpFactory(openDoor: OpenDoor, timers: Timers = realTimers
     return at;
   };
 
-  function task(id: string, state: Answer | PendingStatus): Record<string, unknown> {
+  function task(id: string, state: AnyAnswer | PendingStatus): Record<string, unknown> {
     const base = { taskId: id, createdAt: createdAt(id), ttlMs: null, pollIntervalMs: POLL_INTERVAL_MS };
     if ("status" in state) return { ...base, status: "working", statusMessage: "Waiting for the Human", lastUpdatedAt: base.createdAt };
     created.delete(id);

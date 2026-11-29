@@ -6,6 +6,7 @@ import { Icon } from "../icons.tsx";
 import { clearJump, reconnectNow, useNow, useStore } from "../store.ts";
 import { isTextField, KeyList } from "../keys.tsx";
 import { Callsign, EndedRound, PendingRound, type RoundHandle } from "./Round.tsx";
+import { RevisionRound } from "./RevisionRound.tsx";
 import { Standby } from "./Standby.tsx";
 
 interface Filters {
@@ -337,7 +338,18 @@ export function Feed() {
             {pendingCount === 0 ? <Standby compact={true} /> : null}
             <ol className="hh-feed-list" aria-label="Rounds in the Feed" ref={listRef}>
               {shown.map((r) =>
-                r.status === "pending" ? (
+                r.status === "pending" && r.revision ? (
+                  <RevisionRound
+                    key={r.id}
+                    view={r}
+                    offline={offline}
+                    onDone={advance}
+                    handle={(h) => {
+                      if (h) handles.current.set(r.id, h);
+                      else handles.current.delete(r.id);
+                    }}
+                  />
+                ) : r.status === "pending" ? (
                   <PendingRound
                     key={r.id}
                     view={r}

@@ -3,11 +3,15 @@ import { effectivePolicy } from "./policy.ts";
 import type { Attachment, Question, Round } from "./types.ts";
 import type { ValidationIssue } from "./validate.ts";
 
-/** Size caps (round-schema spec): per attachment after base64, and per submitted Round body. */
+/** Size caps (round-schema spec): per attachment after base64, and per submitted Round body; and the
+ * Revision Contents caps (revision-contents spec §2). */
 export const LIMITS = {
   attachment_bytes: 256 * 1024,
   round_bytes: 4 * 1024 * 1024,
   pending_per_session: 10,
+  revision_file_bytes: 64 * 1024 * 1024,
+  revision_bytes: 256 * 1024 * 1024,
+  revision_files: 5000,
 } as const;
 
 const proposalSchemas = new Ajv2020({ strict: false });

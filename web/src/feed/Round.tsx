@@ -66,7 +66,7 @@ function linkLabel(url: string, label?: string): string {
 }
 
 /** The Round head: callsign, project, status badges, title, context, policy sentence, links. */
-function RoundHead({ view, now }: { view: FeedRoundView; now: number }) {
+export function RoundHead({ view, now }: { view: FeedRoundView; now: number }) {
   const { round } = view;
   const pending = view.status === "pending";
   const lockedCount = Object.keys(view.locks).length;

@@ -19,6 +19,10 @@ export const HTTP_STATUS: Record<string, number> = {
   invalid_settings: 422,
   invalid_project: 422,
   internal: 500,
+  // Design Reviews (design-review spec: Errors)
+  revision_pending: 409,
+  source_unreachable: 422,
+  unsupported_source: 422,
 };
 
 /** CLI exit codes (transports spec). */

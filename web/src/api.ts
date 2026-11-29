@@ -1,6 +1,6 @@
 import type { AdvisorConfig, AutoAskRule, BackupSettings, HubLimits, LogLevel } from "../../src/config.ts";
 import type { AdvisorRunView, AgentView, ConfigStatus, FeedRoundView, LogEntry, LogFilter, RoundDetail, StorageInfo } from "../../src/hub/engine.ts";
-import type { Draft, DismissInput, RedirectInput, SendInput } from "../../src/schema/validate.ts";
+import type { Draft, DismissInput, RedirectInput, RevisionSendInput, SendInput } from "../../src/schema/validate.ts";
 import type { HubSettings } from "../../src/settings.ts";
 
 async function problemDetail(res: Response): Promise<string> {
@@ -61,6 +61,8 @@ export async function feedRounds(): Promise<FeedRoundView[]> {
 }
 
 export const sendRound = (id: string, input: SendInput): Promise<void> => post(`/cc/rounds/${encodeURIComponent(id)}/send`, input);
+/** A Revision's Send (design-review spec): the overall Verdict, on the same route. */
+export const sendRevision = (id: string, input: RevisionSendInput): Promise<void> => post(`/cc/rounds/${encodeURIComponent(id)}/send`, input);
 export const dismissRound = (id: string, input: DismissInput): Promise<void> =>
   post(`/cc/rounds/${encodeURIComponent(id)}/dismiss`, input);
 export const redirectRound = (id: string, input: RedirectInput): Promise<void> =>

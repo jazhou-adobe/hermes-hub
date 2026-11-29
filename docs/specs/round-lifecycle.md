@@ -79,7 +79,7 @@ stateDiagram-v2
 
 ## Revisions
 
-A Revision (`hermes.round/v2`) is a Round holding one internal `design` Question. These rules differ from, or add to, the rules above:
+A Revision (`hermes.round/v2`) is a Round with no Questions of its own; its design data lives in the Revision record beside it ([design-review.md](design-review.md)). These rules differ from, or add to, the rules above:
 
 | Rule | For a Revision |
 |---|---|

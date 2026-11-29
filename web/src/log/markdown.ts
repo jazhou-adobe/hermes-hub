@@ -1,5 +1,5 @@
 import type { LogEntry } from "../../../src/hub/engine.ts";
-import type { Attachment, Outcome, Question, QuestionAnswer } from "../../../src/schema/types.ts";
+import type { AnyAnswer, Attachment, Outcome, Question, QuestionAnswer } from "../../../src/schema/types.ts";
 
 /** The Outcome in words (answered-log spec). */
 export const OUTCOME_WORDS: Record<Outcome, string> = {
@@ -40,6 +40,18 @@ export function formatSetter(qa: QuestionAnswer | undefined): string {
   return qa.suggested_by ? `Suggested by ${qa.suggested_by}` : "You";
 }
 
+/**
+ * A Revision's feedback in words (R1 of the Design Reviews build: the overall Verdict and its note),
+ * or null for a plain Round's Answer. Page × state Verdicts, Pick, scores and Comments come later.
+ */
+export function revisionSummary(answer: AnyAnswer): string | null {
+  if (answer.schema !== "hermes.answer/v2") return null;
+  if (!answer.design) return "No feedback sent";
+  const { verdict, note } = answer.design.overall;
+  const word = verdict === "approve" ? "Approved" : verdict === "reject" ? "Rejected" : "No overall verdict (changes requested)";
+  return note ? `${word} — ${note}` : word;
+}
+
 function attachmentBytes(a: Attachment): number {
   const text = a.kind === "image" ? a.data : a.kind === "link" ? a.url : a.content;
   return new TextEncoder().encode(text).length;
@@ -63,10 +75,12 @@ export function entryMarkdown(entry: LogEntry): string {
   ];
   if (round.context) lines.push("", round.context);
   for (const q of round.questions) {
-    const qa = answer.questions[q.id];
+    const qa = answer.schema === "hermes.answer/v1" ? answer.questions[q.id] : undefined;
     lines.push("", `## ${q.prompt}`, `${formatAnswerValue(q, qa)} — ${formatSetter(qa)}`);
     if (qa?.note) lines.push(`Note: ${qa.note}`);
   }
+  const summary = revisionSummary(answer);
+  if (summary) lines.push("", `## Overall verdict`, summary);
   if (answer.outcome === "redirected" && answer.message) lines.push("", `Redirect: ${answer.message}`);
   else if (answer.note) lines.push("", `Note: ${answer.note}`);
   if (round.links?.length) {

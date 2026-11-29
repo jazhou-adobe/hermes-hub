@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import type { AdvisorRunView, FeedRoundView, RoundDetail } from "../../../src/hub/engine.ts";
-import type { Answer } from "../../../src/schema/types.ts";
+import type { AnyAnswer } from "../../../src/schema/types.ts";
 import { roundDetail } from "../api.ts";
 import { describeValue, hhmmss, KIND_BADGE, OUTCOME_WORDS, plural, projectLabel } from "../format.ts";
 import { Icon, type IconName } from "../icons.tsx";
-import { entryMarkdown, formatSetter } from "../log/markdown.ts";
+import { entryMarkdown, formatSetter, revisionSummary } from "../log/markdown.ts";
 import { Markdown } from "../markdown.tsx";
 import { linkClick } from "../router.ts";
 import { useStore } from "../store.ts";
 import { Callsign, copy, EndedRound, PendingRound, RoundStrip } from "../feed/Round.tsx";
+import { RevisionRound } from "../feed/RevisionRound.tsx";
 import { draftValues, isAnswered } from "../feed/values.ts";
 
 const RUN_STATUS: Record<AdvisorRunView["status"], { word: string; tone: string; icon: IconName }> = {
@@ -67,7 +68,7 @@ function history(detail: RoundDetail): { at: string; text: string }[] {
 /** An answered (or otherwise ended, removed) Round: values and who set them. */
 function AnsweredRound({ detail }: { detail: RoundDetail }) {
   const { view } = detail;
-  const answer = view.answer as Answer;
+  const answer = view.answer as AnyAnswer; // AnsweredRound only renders ended Rounds
   const draft = draftValues(view.draft);
   return (
     <RoundStrip view={view} as="div" className="hh-feed-item">
@@ -136,7 +137,7 @@ function AnsweredRound({ detail }: { detail: RoundDetail }) {
         </div>
         <ol className="hh-round-questions">
           {view.round.questions.map((q, i) => {
-            const qa = answer.questions[q.id];
+            const qa = answer.schema === "hermes.answer/v1" ? answer.questions[q.id] : undefined;
             const lock = view.locks[q.id];
             return (
               <li className="hh-question" key={q.id} id={`d-${view.id}-${q.id}`}>
@@ -182,6 +183,12 @@ function AnsweredRound({ detail }: { detail: RoundDetail }) {
             );
           })}
         </ol>
+        {revisionSummary(answer) ? (
+          <dl className="hh-dl">
+            <dt>Overall verdict</dt>
+            <dd>{revisionSummary(answer)}</dd>
+          </dl>
+        ) : null}
         {answer.message || answer.note ? (
           <div className="hh-round-note">
             <p className="hh-label">{answer.outcome === "redirected" ? "Do this instead" : "Round note"}</p>
@@ -260,7 +267,9 @@ export function RoundDetailPage({ id }: { id: string }) {
         </div>
       ) : (
         <>
-          {view.status === "pending" ? (
+          {view.status === "pending" && view.revision ? (
+            <RevisionRound key={view.id} view={view} offline={connection === "offline"} as="div" className="hh-feed-item" />
+          ) : view.status === "pending" ? (
             <PendingRound key={view.id} view={view} advisors={advisors} inView offline={connection === "offline"} as="div" className="hh-feed-item" />
           ) : live ? (
             <EndedRound view={view} as="div" className="hh-feed-item" />
