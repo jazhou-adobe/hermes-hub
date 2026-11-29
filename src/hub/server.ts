@@ -268,6 +268,18 @@ export async function startServer(
           return Response.json(engine.submitRevision(s, doc, Buffer.byteLength(text)), { status: 201 });
         }),
       },
+      "/v1/design-reviews/:id": {
+        GET: handle<"/v1/design-reviews/:id">((req) => {
+          session(req);
+          return Response.json(engine.reviewOf(req.params.id));
+        }),
+      },
+      "/v1/design-reviews/:id/close": {
+        POST: handle<"/v1/design-reviews/:id/close">((req) => {
+          session(req);
+          return Response.json(engine.closeDesignReview(req.params.id));
+        }),
+      },
       "/v1/sessions": {
         POST: handle(async (req) => {
           forbidAdvisor(req);

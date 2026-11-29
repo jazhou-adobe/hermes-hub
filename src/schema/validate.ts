@@ -15,6 +15,7 @@ const roundValidator = ajv.getSchema(`${schema.$id}#/$defs/Round`)!;
 const answerValidator = ajv.getSchema(`${schema.$id}#/$defs/Answer`)!;
 const revisionValidator = ajv.getSchema(revisionSchema.$id)!;
 const answerV2Validator = ajv.getSchema(answerV2Schema.$id)!;
+const reviewValidator = ajv.getSchema(`${answerV2Schema.$id}#/$defs/Review`)!;
 
 export interface ValidationIssue {
   pointer: string;
@@ -41,6 +42,11 @@ export function validateRevision(doc: unknown): ValidationIssue[] {
 /** A `hermes.answer/v2` document. */
 export function validateRevisionAnswer(doc: unknown): ValidationIssue[] {
   return answerV2Validator(doc) ? [] : issues(answerV2Validator.errors);
+}
+
+/** The `REVIEW` document (`review show`, `review close`). */
+export function validateReview(doc: unknown): ValidationIssue[] {
+  return reviewValidator(doc) ? [] : issues(reviewValidator.errors);
 }
 
 export interface SessionRequest {

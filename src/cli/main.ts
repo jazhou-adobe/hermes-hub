@@ -9,7 +9,7 @@ import { backupNow, manualBackupPath, restoreBackup } from "../hub/backup.ts";
 import { runHub } from "../hub/run.ts";
 import { runningHub } from "../hub/lock.ts";
 import { backupsDir, configPath, dbPath, hubLockPath, remoteAuthPath } from "../paths.ts";
-import type { AnyAnswer } from "../schema/types.ts";
+import type { AnyAnswer, Review } from "../schema/types.ts";
 import { serveShim } from "../mcp/shim.ts";
 import { VERSION } from "../version.ts";
 import { HubClient } from "./client.ts";
@@ -33,8 +33,10 @@ const USAGE = `usage: bin/hermes-hub <command>   (run it by path; nothing is ins
   hermes-hub backup [path]           take a backup now (default: backups/hub-manual-<timestamp>.db in the Hub's folder)
   hermes-hub restore <backup>        restore the database from a backup (the Hub must not be running)
   hermes-hub ask <file|-> [--no-wait] [--out <file>] [--supersedes <round-id>] [identity]
-  hermes-hub review submit <path|url> [--title <review title>] [--manifest <file|->] [--source-ref <ref>]
-                           [--no-wait] [--out <file>] [identity]   ask the Human to review an HTML design
+  hermes-hub review submit <path|url> [--review <dr-id>] [--supersedes <round-id>] [--title <review title>]
+                           [--manifest <file|->] [--source-ref <ref>] [--no-wait] [--out <file>] [identity]
+  hermes-hub review show <dr-id> [--out <file>] [identity]    print the Design Review record (REVIEW)
+  hermes-hub review close <dr-id> [identity]                  close the Design Review (a no-op close included)
   hermes-hub wait <round-id> [--out <file>] [identity]
   hermes-hub cancel <round-id> [identity]
   hermes-hub inbox [--format lines|json] [identity]
@@ -205,10 +207,35 @@ async function reviewSubmit(args: string[]): Promise<number> {
   return values["no-wait"] ? 0 : finish(client, res.round_id, values.out);
 }
 
+function printReview(review: Review): string {
+  const line = JSON.stringify(review);
+  console.log(`REVIEW ${line}`);
+  return line;
+}
+
+/** `review show <dr-id>` (design-review spec: CLI). */
+async function reviewShow(args: string[]): Promise<number> {
+  const { values, positionals } = parse(args, { ...identityOptions, out: { type: "string" } }, 1);
+  const client = await connect(values);
+  const line = printReview(await client.designReview(positionals[0]!));
+  if (values.out) await Bun.write(values.out, `${line}\n`);
+  return 0;
+}
+
+/** `review close <dr-id>` (design-review spec: CLI). A no-op close (already ended) still exits 0. */
+async function reviewClose(args: string[]): Promise<number> {
+  const { values, positionals } = parse(args, identityOptions, 1);
+  const client = await connect(values);
+  printReview(await client.closeDesignReview(positionals[0]!));
+  return 0;
+}
+
 async function review(args: string[]): Promise<number> {
   const [sub, ...rest] = args;
   if (sub === "submit") return reviewSubmit(rest);
-  throw new UsageError(sub ? `unknown review command ${sub}` : "missing review command (submit)");
+  if (sub === "show") return reviewShow(rest);
+  if (sub === "close") return reviewClose(rest);
+  throw new UsageError(sub ? `unknown review command ${sub}` : "missing review command (submit, show, close)");
 }
 
 async function wait(args: string[]): Promise<number> {

@@ -8,7 +8,7 @@ import { migrate } from "../src/db/db.ts";
 import { Engine } from "../src/hub/engine.ts";
 import { STORAGE_SHIM } from "../src/hub/contents.ts";
 import { startServer } from "../src/hub/server.ts";
-import { validateRevisionAnswer } from "../src/schema/validate.ts";
+import { validateRevisionAnswer, validateReview } from "../src/schema/validate.ts";
 
 const MAIN = join(import.meta.dir, "../src/cli/main.ts");
 const AGENT_ENV = /^(HERMES_|PI_|OMPCODE$|CODEX_|CLAUDE|CURSOR_|COPILOT_|AI_AGENT$|AGENT$)/;
@@ -221,6 +221,145 @@ describe("what POST /v1/revisions refuses", () => {
     expect((await cc(url, `/cc/rounds/${round_id}/advisor`, { advisor: "any" })).status).toBe(422);
   });
 });
+
+describe("R2 · Design Review record: Revisions 2..n, supersede, show and close", () => {
+  test("a Revision naming design_review_id is Rev 2, requires changed, and reopens an approved Design Review", async () => {
+    const { url, dir, token } = await up();
+    const first = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" })).json();
+    await cc(url, `/cc/rounds/${first.round_id}/send`, { overall: { verdict: "approve" } });
+
+    const missingChanged = await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, design_review_id: first.design_review_id });
+    expect((await missingChanged.json()).code).toBe("invalid_round"); // ajv's own "then" schema already requires changed once design_review_id is given
+
+    const unknownScope = await submitRevision(url, token, {
+      schema: "hermes.round/v2",
+      source: { path: page(dir) },
+      design_review_id: first.design_review_id,
+      changed: [{ page: "home", state: "default" }],
+    });
+    expect(await unknownScope.json()).toMatchObject({ code: "invalid_round", errors: [{ pointer: "/changed/0" }] });
+
+    const second = await (
+      await submitRevision(url, token, {
+        schema: "hermes.round/v2",
+        source: { path: page(dir) },
+        design_review_id: first.design_review_id,
+        review_title: "Pricing v2",
+        changed: [{ page: "main", state: "default" }],
+      })
+    ).json();
+    expect(second).toMatchObject({ design_review_id: first.design_review_id, revision: 2 });
+    expect(second.round_id).not.toBe(first.round_id);
+
+    const feed = (await (await fetch(`${url}/cc/rounds`)).json()).rounds;
+    expect(feed).toHaveLength(1); // Rev 1 already left the Feed on Send
+    expect(feed[0].round.title).toBe("Pricing v2 · Rev 2"); // the rename took effect for the new Round's title
+    expect(feed[0].revision).toMatchObject({ n: 2, title: "Pricing v2", status: "in_review" });
+  });
+
+  test("a second Revision while one is pending fails revision_pending, naming the pending Round and callsign", async () => {
+    const { url, dir, token } = await up();
+    const first = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" })).json();
+    const again = await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, design_review_id: first.design_review_id, changed: [] });
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ code: "revision_pending", round_id: first.round_id, callsign: expect.any(String) });
+  });
+
+  test("Supersede keeps the Revision number, carries the Draft, and the old token stops serving", async () => {
+    const { url, dir, token } = await up();
+    const first = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" })).json();
+    const oldToken: string = (await (await fetch(`${url}/cc/rounds`)).json()).rounds[0].revision.frame.split("/")[2];
+    await fetch(`${url}/cc/rounds/${first.round_id}/draft`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ design: { overall: { verdict: "approve", note: "LGTM" } } }) });
+
+    const res = await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir, "pricing.html", PAGE.replace("Pricing", "Pricing v2")) }, supersedes: first.round_id });
+    expect(res.status).toBe(201);
+    const superseded = await res.json();
+    expect(superseded).toMatchObject({ design_review_id: first.design_review_id, revision: 1 }); // same number, not 2
+
+    const oldAnswer = await (await fetch(`${url}/v1/rounds/${first.round_id}`, { headers: { "Hermes-Session": token } })).json();
+    expect(oldAnswer).toMatchObject({ outcome: "cancelled", cancelled_by: "agent", superseded_by: superseded.round_id, design: null });
+
+    const stillOld = await fetch(`${url}/r/${oldToken}/pricing.html`);
+    expect(stillOld.status).toBe(404); // the old token no longer serves once superseded, same Revision number or not
+
+    const feed = (await (await fetch(`${url}/cc/rounds`)).json()).rounds;
+    expect(feed).toHaveLength(2); // the old Round stays in the Feed, ended in place (cancelled); the new one is pending
+    const live = feed.find((r: { id: string }) => r.id === superseded.round_id);
+    expect(live.draft).toMatchObject({ design: { overall: { verdict: "approve", note: "LGTM" } } }); // the Round Draft carried over
+
+    // Only the sending session may supersede; another session's Revision is hidden as not_found.
+    const other = await fetch(`${url}/v1/sessions`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind: "script", session_key: crypto.randomUUID(), label: "other" }) });
+    const otherToken = (await other.json()).token;
+    const stolen = await submitRevision(url, otherToken, { schema: "hermes.round/v2", source: { path: page(dir) }, supersedes: superseded.round_id });
+    expect((await stolen.json()).code).toBe("not_found");
+
+    // A plain Round, or an already-ended Revision, cannot be supersedes' target either.
+    await cc(url, `/cc/rounds/${superseded.round_id}/send`, { overall: { verdict: null } });
+    const ended = await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, supersedes: superseded.round_id });
+    expect(await ended.json()).toMatchObject({ code: "round_ended", round_id: superseded.round_id, outcome: "answered" });
+  });
+
+  test("review show returns the REVIEW document; review close ends a pending Revision or an open Design Review, and no-ops once ended", async () => {
+    const { url, dir, token } = await up();
+    const first = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" })).json();
+    const drId = first.design_review_id;
+
+    const show = await (await fetch(`${url}/v1/design-reviews/${drId}`, { headers: { "Hermes-Session": token } })).json();
+    expect(validateReview(show)).toEqual([]);
+    expect(show).toMatchObject({ design_review_id: drId, title: "Pricing", status: "in_review", latest_revision: 1, pending: { round_id: first.round_id, revision: 1 } });
+
+    // Close while in_review: the pending Revision's Round is cancelled, cancelled_by agent, and status becomes closed (not open).
+    const closedWhilePending = await (await fetch(`${url}/v1/design-reviews/${drId}/close`, { method: "POST", headers: { "Content-Type": "application/json", "Hermes-Session": token } })).json();
+    expect(closedWhilePending).toMatchObject({ status: "closed", pending: null });
+    const cancelled = await (await fetch(`${url}/v1/rounds/${first.round_id}`, { headers: { "Hermes-Session": token } })).json();
+    expect(cancelled).toMatchObject({ outcome: "cancelled", cancelled_by: "agent", design: null });
+
+    // A later Revision reopens a closed Design Review.
+    const second = await (
+      await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, design_review_id: drId, changed: [] })
+    ).json();
+    expect(second.revision).toBe(2);
+    const reopened = await (await fetch(`${url}/v1/design-reviews/${drId}`, { headers: { "Hermes-Session": token } })).json();
+    expect(reopened.status).toBe("in_review");
+
+    // Close while open (no pending Revision, no overall Verdict sent): a direct status update, no Round to end.
+    await cc(url, `/cc/rounds/${second.round_id}/send`, { overall: { verdict: null } });
+    const closedWhileOpen = await (await fetch(`${url}/v1/design-reviews/${drId}/close`, { method: "POST", headers: { "Content-Type": "application/json", "Hermes-Session": token } })).json();
+    expect(closedWhileOpen.status).toBe("closed");
+
+    // Once ended (closed, approved or rejected), Close is a no-op that returns the current status.
+    const noop = await (await fetch(`${url}/v1/design-reviews/${drId}/close`, { method: "POST", headers: { "Content-Type": "application/json", "Hermes-Session": token } })).json();
+    expect(noop.status).toBe("closed");
+
+    expect((await (await fetch(`${url}/v1/design-reviews/dr_unknown12345`, { headers: { "Hermes-Session": token } })).json()).code).toBe("not_found");
+  });
+
+  test("CLI: review show and review close print REVIEW", async () => {
+    const { url, dir, token } = await up();
+    const first = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" })).json();
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && !AGENT_ENV.test(k)) env[k] = v;
+    env.HERMES_HUB_URL = url;
+    const run = async (...args: string[]) => {
+      const proc = Bun.spawn(["bun", MAIN, ...args], { env, stdout: "pipe", stderr: "inherit" });
+      const stdout = await new Response(proc.stdout).text();
+      return { exitCode: await proc.exited, stdout };
+    };
+
+    const show = await run("review", "show", first.design_review_id);
+    expect(show.exitCode).toBe(0);
+    expect(show.stdout).toMatch(/^REVIEW \{.*"status":"in_review".*\}\n$/);
+
+    const close = await run("review", "close", first.design_review_id);
+    expect(close.exitCode).toBe(0);
+    expect(close.stdout).toMatch(/"status":"closed"/);
+
+    // A no-op close still exits 0.
+    const again = await run("review", "close", first.design_review_id);
+    expect(again.exitCode).toBe(0);
+  });
+});
+
 
 describe("hermes-hub review submit", () => {
   test("prints ROUND with the Design Review, waits, and prints the v2 ANSWER once the Human approves", async () => {

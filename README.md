@@ -60,9 +60,14 @@ Ask the Human to review an HTML design (a **Design Review**; [spec](docs/specs/d
 ```bash
 hermes-hub review submit design/pricing.html --title "Pricing page" --out answer.json
 # ROUND r_… http://127.0.0.1:4747/rounds/r_… design_review=dr_… revision=1
+
+hermes-hub review submit design/pricing.html --review dr_… --manifest '{"changed":[]}'   # Revision 2, reopening the Design Review
+hermes-hub review submit design/pricing.html --supersedes r_…                             # replace your own pending Revision; keeps its number
+hermes-hub review show dr_…    # REVIEW {...}: status, latest_revision, the pending Revision if any
+hermes-hub review close dr_…   # ends it without a Verdict; a no-op once Approved, Rejected or Closed
 ```
 
-So far this takes one self-contained `.html` file per Design Review (build slice R1); further Revisions, bundles, screenshots, dev servers, comments and the full viewer land with the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2), and fields they need are refused as "not supported yet" until then.
+So far this takes one self-contained `.html` file per Design Review (build slices R1, R2); bundles, screenshots, dev servers, comments and the full viewer land with the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2), and fields they need are refused as "not supported yet" until then.
 
 The Command Center lives at the Hub's URL: the Feed (`/`), Round detail (`/rounds/<id>`), the answered log (`/log`), Agents with Lanes (`/agents`) and Settings (`/settings`). Press `?` there for the key map.
 

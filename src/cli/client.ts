@@ -1,6 +1,6 @@
 import { HubError } from "../errors.ts";
-import type { AnyAnswer, PendingStatus, RevisionWarning } from "../schema/types.ts";
-import { validateAnswer, validateRevisionAnswer, type SessionRequest } from "../schema/validate.ts";
+import type { AnyAnswer, PendingStatus, Review, RevisionWarning } from "../schema/types.ts";
+import { validateAnswer, validateRevisionAnswer, validateReview, type SessionRequest } from "../schema/validate.ts";
 import { isProjectRecord, type ProjectStore } from "./skill.ts";
 
 const WAIT_SECONDS = 25;
@@ -103,6 +103,16 @@ export class HubClient {
     }
     const warnings = Array.isArray(res.warnings) ? (res.warnings as RevisionWarning[]) : [];
     return { round_id: res.round_id, url: res.url, design_review_id: res.design_review_id, revision: res.revision, warnings };
+  }
+
+  /** `GET /v1/design-reviews/:id` (design-review spec: `review show`). */
+  async designReview(id: string): Promise<Review> {
+    return asReview(await this.request("GET", `/v1/design-reviews/${encodeURIComponent(id)}`));
+  }
+
+  /** `POST /v1/design-reviews/:id/close` (design-review spec: `review close`). */
+  async closeDesignReview(id: string): Promise<Review> {
+    return asReview(await this.request("POST", `/v1/design-reviews/${encodeURIComponent(id)}/close`, {}));
   }
 
   async cancel(roundId: string): Promise<AnyAnswer> {
@@ -210,4 +220,11 @@ function asAnswer(doc: unknown): AnyAnswer {
   const issues = v2 ? validateRevisionAnswer(doc) : validateAnswer(doc);
   if (issues.length) throw new HubError("internal", `the Hub returned an invalid Answer: ${JSON.stringify(issues)}`);
   return doc as AnyAnswer;
+}
+
+/** Validates `GET|POST /v1/design-reviews/…` responses against the `REVIEW` document. */
+function asReview(doc: unknown): Review {
+  const issues = validateReview(doc);
+  if (issues.length) throw new HubError("internal", `the Hub returned an invalid Review: ${JSON.stringify(issues)}`);
+  return doc as Review;
 }

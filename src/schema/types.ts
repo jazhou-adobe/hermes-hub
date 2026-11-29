@@ -186,3 +186,14 @@ export interface RevisionAnswer {
 
 /** What every door delivers: a plain Round's Answer or a Revision's; readers branch on `schema`. */
 export type AnyAnswer = Answer | RevisionAnswer;
+
+/** `review show` / `review close`, `GET /v1/design-reviews/{id}`, `POST …/close` (design-review spec). */
+export interface Review {
+  design_review_id: string;
+  title: string;
+  status: "in_review" | "open" | "approved" | "rejected" | "closed";
+  latest_revision: number;
+  pending: { round_id: string; revision: number; callsign: string } | null;
+  scopes: { page: string; state: string; verdict: Verdict; verdict_revision: number | null }[];
+  comments: unknown[];
+}
