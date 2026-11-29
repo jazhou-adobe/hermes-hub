@@ -113,3 +113,65 @@ _Avoid_: mailbox, queue, outbox
 **Live / Idle / Gone**:
 How recently an Agent last contacted the Hub; it never changes a Round.
 _Avoid_: online, offline, connected
+
+### Design review
+
+**Design Review**:
+The Human's judgment of HTML designs (approve or reject, pick a variant, comment, score) for one or more Agent sessions, carried through successive Revisions; it holds the comment threads, which carry forward from one Revision to the next.
+_Avoid_: review (alone), proof, board, mockup
+
+**Revision**:
+One numbered, submitted version of a Design Review's content, sent through its own door as a Revision document; a Design Review has at most one Pending Revision, a Supersede replaces it under the same number, and the Human sends feedback and verdicts on each Revision once.
+_Avoid_: version, iteration, draft
+
+**Revision document**:
+What an Agent submits for one Revision: its source, its pages × states × variants, which of them changed, its Carries and its Rubric.
+_Avoid_: manifest (only the CLI's input file), design Question
+
+**In review / Open / Approved / Rejected / Closed**:
+A Design Review's status: In review while a Revision is Pending; Open when none is Pending and it has not ended; Approved or Rejected by the Human's overall verdict; Closed when the Human or an Agent ends it without a verdict. A later Revision reopens an Approved, Rejected or Closed Design Review.
+_Avoid_: done, finished, accepted
+
+**Contents**:
+The files of a Revision that the Hub copied and keeps, served to the Command Center isolated from the Hub.
+_Avoid_: attachment, upload, artifact
+
+**Dev-server source**:
+A Revision shown from an Agent's running local dev server instead of stored Contents.
+_Avoid_: live URL (Live is Agent liveness)
+
+**Preview proxy**:
+The Hub's own port for one dev server, through which the Command Center frames it isolated from the Hub.
+_Avoid_: tunnel
+
+**Prune**:
+Deleting a superseded Revision's Contents after the retention window while keeping its feedback; the latest Revision of a Design Review and any Revision with an Approve are never pruned.
+_Avoid_: purge, delete
+
+**Comment**:
+The Human's remark on one page × state of a Design Review (optionally one variant), kept with its history across Revisions; it is open until the Agent resolves or declines it or the Human resolves or withdraws it, and the Human can reopen it.
+_Avoid_: pin, annotation, note
+
+**Verdict**:
+The Human's approve or reject on one page × state, or on the whole Design Review (overall); a page × state verdict never waits on open Comments.
+_Avoid_: decision, status, Outcome
+
+**Pick**:
+The variant the Human chooses in a Revision, or a mix of variants with a note.
+_Avoid_: selection, winner
+
+**Rubric**:
+The criteria and integer scale an Agent defines on a Revision for the Human's optional scores.
+_Avoid_: scorecard, preset
+
+**Carry**:
+The Agent's entry in its next Revision saying it resolved, declined or replied to one Comment, with a note; it takes effect only when the Human sends, and the Human can reopen the Comment before then.
+_Avoid_: fix list, response, ack
+
+**Board**:
+The viewer's overview of every page × state (and variant) of a Revision as live tiles, each opening that page × state in the viewer.
+_Avoid_: grid, gallery, thumbnails
+
+**Storage shim**:
+The stand-in for browser storage that the Hub puts into stored Contents; it keeps nothing between loads.
+_Avoid_: polyfill, overlay

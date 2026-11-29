@@ -1,0 +1,166 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-hub.local/schema/hermes.round.v2.json",
+  "title": "Hermes Hub Revision document, hermes.round/v2",
+  "description": "Confirmed 2026-11-29. A hermes.round/v2 document is one Revision of a Design Review, submitted through review submit, hermes_review or POST /v1/revisions. The Hub stores it as a Round holding one design Question. Checks that need Hub state (the Revision number, known Comment ids, variant keys, targets inside the source, caps) are Hub checks in design-review.md, not here.",
+  "$ref": "#/$defs/Revision",
+  "$defs": {
+    "Id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "VariantId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$", "description": "Agent-chosen, case-sensitive (\"A\", \"B\", \"dense\")." },
+    "DesignReviewId": { "type": "string", "pattern": "^dr_[0-9a-z]{1,32}$" },
+    "CommentId": { "type": "string", "pattern": "^c[1-9][0-9]{0,5}$", "description": "Per Design Review, in sequence: c1, c2, …" },
+    "PlainText": { "type": "string", "minLength": 1 },
+    "Markdown": { "type": "string", "description": "CommonMark; raw HTML is stripped, never rendered." },
+
+    "Revision": {
+      "type": "object",
+      "required": ["schema", "source"],
+      "additionalProperties": true,
+      "properties": {
+        "schema": { "const": "hermes.round/v2" },
+        "design_review_id": { "$ref": "#/$defs/DesignReviewId", "description": "Leave out to start a new Design Review." },
+        "review_title": { "$ref": "#/$defs/PlainText", "maxLength": 120, "description": "Required on the first Revision; later it renames the Design Review." },
+        "source": { "$ref": "#/$defs/Source" },
+        "context": { "$ref": "#/$defs/Markdown", "maxLength": 16384, "description": "What changed. Shown as the Round's context." },
+        "variants": { "type": "array", "minItems": 2, "maxItems": 4, "items": { "$ref": "#/$defs/Variant" } },
+        "pages": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/Page" }, "description": "Viewer order; the first page/state opens first. Absent: one page main, state default." },
+        "changed": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/Scope" }, "description": "Required from Revision 2 on; [] means nothing changed." },
+        "carry": { "type": "array", "items": { "$ref": "#/$defs/Carry" } },
+        "rubric": { "$ref": "#/$defs/Rubric" },
+        "source_ref": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "recommended": { "$ref": "#/$defs/VariantId", "description": "A variant id; a marker, never preselected." },
+        "supersedes": { "type": "string", "description": "Round id of your own pending Revision of the same Design Review." }
+      },
+      "allOf": [
+        { "not": { "anyOf": [{ "required": ["title"] }, { "required": ["questions"] }, { "required": ["policy"] }, { "required": ["idempotency_key"] }] }, "description": "v1-only fields are refused: a Revision has a generated title, no ordinary Questions, no policy and no idempotency key." },
+        { "if": { "required": ["recommended"] }, "then": { "required": ["variants"] } },
+        { "if": { "required": ["variants"] }, "then": { "required": ["pages"] } },
+        { "if": { "required": ["design_review_id"] }, "then": { "required": ["changed"] } },
+        { "if": { "not": { "anyOf": [{ "required": ["design_review_id"] }, { "required": ["supersedes"] }] } }, "then": { "required": ["review_title"] } }
+      ]
+    },
+
+    "Source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["path"],
+          "additionalProperties": false,
+          "properties": { "path": { "type": "string", "pattern": "^/", "description": "Absolute path on this Mac: an .html/.htm file, a bundle folder, a screenshots folder or a single image. The Hub reads it as the Human's user." } }
+        },
+        {
+          "type": "object",
+          "required": ["url"],
+          "additionalProperties": false,
+          "properties": { "url": { "type": "string", "pattern": "^http://(localhost|127\\.0\\.0\\.1|\\[::1\\]):[0-9]{1,5}(/[^\\s]*)?$", "description": "A local dev server. Remote and https URLs are refused with unsupported_source (Hub check, so the error code is specific)." } }
+        }
+      ]
+    },
+
+    "Variant": {
+      "type": "object",
+      "required": ["id", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/VariantId" },
+        "label": { "$ref": "#/$defs/PlainText", "maxLength": 80 }
+      }
+    },
+
+    "Page": {
+      "type": "object",
+      "required": ["id", "states"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "label": { "$ref": "#/$defs/PlainText", "maxLength": 80 },
+        "states": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/State" } }
+      }
+    },
+
+    "State": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/Id" },
+        "label": { "$ref": "#/$defs/PlainText", "maxLength": 80 },
+        "target": { "$ref": "#/$defs/Target" },
+        "targets": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/VariantId" },
+          "additionalProperties": { "$ref": "#/$defs/Target" },
+          "description": "Keyed by variant id (Hub check: declared variants only)."
+        }
+      },
+      "oneOf": [{ "required": ["target"] }, { "required": ["targets"] }]
+    },
+
+    "Target": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2048,
+      "pattern": "^(?![/\\\\])(?![A-Za-z][A-Za-z0-9+.-]*:)",
+      "description": "Relative to the source folder or dev-server URL, optionally with ?query or #hash. A target that leaves the folder is refused (Hub check)."
+    },
+
+    "Scope": {
+      "type": "object",
+      "required": ["page", "state"],
+      "additionalProperties": false,
+      "properties": {
+        "page": { "$ref": "#/$defs/Id" },
+        "state": { "$ref": "#/$defs/Id" }
+      }
+    },
+
+    "Carry": {
+      "type": "object",
+      "required": ["comment", "disposition", "note"],
+      "additionalProperties": false,
+      "properties": {
+        "comment": { "$ref": "#/$defs/CommentId" },
+        "disposition": { "enum": ["resolved", "declined", "reply"] },
+        "note": { "$ref": "#/$defs/PlainText", "maxLength": 2000 }
+      }
+    },
+
+    "Rubric": {
+      "type": "object",
+      "required": ["scale", "criteria"],
+      "additionalProperties": false,
+      "properties": {
+        "scale": {
+          "type": "object",
+          "required": ["min", "max"],
+          "additionalProperties": false,
+          "properties": {
+            "min": { "type": "integer", "minimum": 0, "maximum": 9 },
+            "max": { "type": "integer", "minimum": 1, "maximum": 10 },
+            "labels": {
+              "type": "object",
+              "propertyNames": { "pattern": "^(10|[0-9])$" },
+              "additionalProperties": { "$ref": "#/$defs/PlainText", "maxLength": 40 },
+              "description": "Keyed by scale value. Hub check: min < max, and every key within min..max."
+            }
+          }
+        },
+        "criteria": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["id", "label"],
+            "additionalProperties": false,
+            "properties": {
+              "id": { "$ref": "#/$defs/Id" },
+              "label": { "$ref": "#/$defs/PlainText", "maxLength": 120 },
+              "detail": { "$ref": "#/$defs/Markdown", "maxLength": 2048 }
+            }
+          }
+        }
+      }
+    }
+  }
+}

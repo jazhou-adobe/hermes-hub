@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hermes-hub.local/schema/hermes.answer.v2.json",
+  "title": "Hermes Hub Revision Answer, hermes.answer/v2",
+  "description": "Confirmed 2026-11-29. What an Agent gets back for one Revision. design carries this Revision's feedback plus every Comment still open; it is null unless the outcome is answered. $defs/Review is the REVIEW document returned by review show and review close. Behaviour is in design-review.md.",
+  "$ref": "#/$defs/Answer",
+  "$defs": {
+    "Id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "VariantId": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$" },
+    "DesignReviewId": { "type": "string", "pattern": "^dr_[0-9a-z]{1,32}$" },
+    "CommentId": { "type": "string", "pattern": "^c[1-9][0-9]{0,5}$" },
+    "RevisionNumber": { "type": "integer", "minimum": 1 },
+    "Verdict": { "enum": ["approve", "reject", null] },
+    "Viewport": { "enum": [1440, 834, 390] },
+    "Theme": { "enum": ["light", "dark"] },
+    "HmrGeneration": { "type": "integer", "minimum": 0, "description": "Dev-server Revisions only: the HMR change counter the Human saw." },
+
+    "Answer": {
+      "type": "object",
+      "required": ["schema", "round_id", "outcome", "decided_at", "design"],
+      "properties": {
+        "schema": { "const": "hermes.answer/v2" },
+        "round_id": { "type": "string" },
+        "outcome": { "enum": ["answered", "dismissed", "redirected", "cancelled"], "description": "A Revision only waits, so it never expires." },
+        "message": { "type": "string", "description": "Required when outcome is redirected: what to do instead." },
+        "note": { "type": "string", "description": "The Human's Round note: a Revision-wide remark." },
+        "decided_at": { "type": "string", "format": "date-time" },
+        "cancelled_by": { "enum": ["agent", "human"], "description": "Only when outcome is cancelled." },
+        "superseded_by": { "type": "string", "description": "Only when cancelled because a newer Revision superseded it." },
+        "design": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/Design" }] }
+      },
+      "not": { "anyOf": [{ "required": ["questions"] }, { "required": ["set_by"] }] },
+      "allOf": [
+        { "if": { "properties": { "outcome": { "const": "redirected" } } }, "then": { "required": ["message"] } },
+        { "if": { "properties": { "outcome": { "const": "cancelled" } } }, "then": { "required": ["cancelled_by"] }, "else": { "not": { "anyOf": [{ "required": ["cancelled_by"] }, { "required": ["superseded_by"] }] } } },
+        { "if": { "properties": { "outcome": { "const": "answered" } } }, "then": { "properties": { "design": { "$ref": "#/$defs/Design" } } }, "else": { "properties": { "design": { "type": "null" } } } }
+      ]
+    },
+
+    "Design": {
+      "type": "object",
+      "required": ["design_review_id", "revision", "status", "overall", "pick", "variant_scores", "scopes", "comments", "warnings"],
+      "additionalProperties": false,
+      "properties": {
+        "design_review_id": { "$ref": "#/$defs/DesignReviewId" },
+        "revision": { "$ref": "#/$defs/RevisionNumber" },
+        "status": { "enum": ["open", "approved", "rejected"], "description": "The Design Review's status after this Send." },
+        "source_ref": { "type": "string", "description": "Echoed from the Revision document when it was given." },
+        "overall": {
+          "type": "object",
+          "required": ["verdict", "note"],
+          "additionalProperties": false,
+          "properties": {
+            "verdict": { "$ref": "#/$defs/Verdict" },
+            "note": { "type": ["string", "null"] }
+          }
+        },
+        "pick": { "$ref": "#/$defs/Pick" },
+        "variant_scores": { "type": "array", "items": { "$ref": "#/$defs/VariantScore" }, "description": "Only when the Revision has variants: each variant scored once overall." },
+        "scopes": { "type": "array", "items": { "$ref": "#/$defs/ScopeFeedback" }, "description": "Every page × state of this Revision, in its order." },
+        "comments": { "type": "array", "items": { "$ref": "#/$defs/Comment" }, "description": "Every open Comment, plus every Comment whose status the Human changed on this Send. Comments the Agent closed and the Human did not reopen are left out." },
+        "warnings": { "type": "array", "items": { "$ref": "#/$defs/Warning" } }
+      }
+    },
+
+    "Pick": {
+      "oneOf": [
+        { "type": "null" },
+        { "type": "object", "required": ["variant"], "additionalProperties": false, "properties": { "variant": { "$ref": "#/$defs/VariantId" } } },
+        {
+          "type": "object",
+          "required": ["mix", "note"],
+          "additionalProperties": false,
+          "properties": {
+            "mix": { "type": "array", "minItems": 2, "uniqueItems": true, "items": { "$ref": "#/$defs/VariantId" } },
+            "note": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+
+    "Score": {
+      "type": "object",
+      "required": ["criterion", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "criterion": { "$ref": "#/$defs/Id" },
+        "value": { "type": "integer", "minimum": 0, "maximum": 10, "description": "Within the Revision's rubric scale." },
+        "note": { "type": "string" }
+      }
+    },
+
+    "VariantScore": {
+      "type": "object",
+      "required": ["variant", "criterion", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "variant": { "$ref": "#/$defs/VariantId" },
+        "criterion": { "$ref": "#/$defs/Id" },
+        "value": { "type": "integer", "minimum": 0, "maximum": 10 },
+        "note": { "type": "string" }
+      }
+    },
+
+    "ScopeFeedback": {
+      "type": "object",
+      "required": ["page", "state", "verdict", "verdict_revision", "changed", "scores"],
+      "additionalProperties": false,
+      "properties": {
+        "page": { "$ref": "#/$defs/Id" },
+        "state": { "$ref": "#/$defs/Id" },
+        "verdict": { "$ref": "#/$defs/Verdict" },
+        "verdict_revision": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/RevisionNumber" }], "description": "The Revision the verdict was given on; a carried verdict keeps it. null with no verdict." },
+        "changed": { "type": "boolean", "description": "Listed in this Revision's changed[]." },
+        "hmr_generation": { "$ref": "#/$defs/HmrGeneration" },
+        "scores": { "type": "array", "items": { "$ref": "#/$defs/Score" }, "description": "Only when the Revision has no variants." }
+      },
+      "if": { "properties": { "verdict": { "const": null } } },
+      "then": { "properties": { "verdict_revision": { "type": "null" } } },
+      "else": { "properties": { "verdict_revision": { "type": "integer" } } }
+    },
+
+    "ThreadEntry": {
+      "type": "object",
+      "required": ["by", "revision", "action", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "by": { "enum": ["human", "agent"] },
+        "revision": { "$ref": "#/$defs/RevisionNumber" },
+        "action": { "enum": ["comment", "resolved", "declined", "reply", "reopened", "withdrawn"] },
+        "text": { "type": "string" }
+      }
+    },
+
+    "Comment": {
+      "type": "object",
+      "required": ["id", "status", "change", "page", "state", "variant", "text", "created_revision", "viewport", "theme", "thread"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/CommentId" },
+        "status": { "enum": ["open", "resolved", "declined", "withdrawn"] },
+        "change": { "enum": ["new", "reopened", "resolved", "withdrawn", null], "description": "What the Human did on this Send; null when carried unchanged." },
+        "page": { "$ref": "#/$defs/Id" },
+        "state": { "$ref": "#/$defs/Id" },
+        "variant": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/VariantId" }] },
+        "text": { "type": "string", "minLength": 1, "description": "The first entry's text; fixed after Send." },
+        "created_revision": { "$ref": "#/$defs/RevisionNumber" },
+        "viewport": { "$ref": "#/$defs/Viewport" },
+        "theme": { "$ref": "#/$defs/Theme" },
+        "hmr_generation": { "$ref": "#/$defs/HmrGeneration" },
+        "thread": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/ThreadEntry" } }
+      }
+    },
+
+    "Warning": {
+      "type": "object",
+      "required": ["code", "files"],
+      "additionalProperties": false,
+      "properties": {
+        "code": { "const": "root_relative_urls" },
+        "files": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+      }
+    },
+
+    "Review": {
+      "description": "The REVIEW document: review show / review close, GET /v1/design-reviews/{id}, POST /v1/design-reviews/{id}/close, hermes_review_show, hermes_review_close.",
+      "type": "object",
+      "required": ["design_review_id", "title", "status", "latest_revision", "pending", "scopes", "comments"],
+      "additionalProperties": false,
+      "properties": {
+        "design_review_id": { "$ref": "#/$defs/DesignReviewId" },
+        "title": { "type": "string", "minLength": 1 },
+        "status": { "enum": ["in_review", "open", "approved", "rejected", "closed"] },
+        "latest_revision": { "$ref": "#/$defs/RevisionNumber" },
+        "pending": {
+          "oneOf": [
+            { "type": "null" },
+            {
+              "type": "object",
+              "required": ["round_id", "revision", "callsign"],
+              "additionalProperties": false,
+              "properties": { "round_id": { "type": "string" }, "revision": { "$ref": "#/$defs/RevisionNumber" }, "callsign": { "type": "string" } }
+            }
+          ]
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["page", "state", "verdict", "verdict_revision"],
+            "additionalProperties": false,
+            "properties": {
+              "page": { "$ref": "#/$defs/Id" },
+              "state": { "$ref": "#/$defs/Id" },
+              "verdict": { "$ref": "#/$defs/Verdict" },
+              "verdict_revision": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/RevisionNumber" }] }
+            }
+          }
+        },
+        "comments": {
+          "type": "array",
+          "items": { "allOf": [{ "$ref": "#/$defs/Comment" }, { "properties": { "status": { "const": "open" } } }] },
+          "description": "Every open Comment in the Answer shape; closed Comments and unsent Drafts are left out."
+        }
+      }
+    }
+  }
+}

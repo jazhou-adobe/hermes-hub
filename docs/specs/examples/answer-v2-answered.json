@@ -1,0 +1,36 @@
+{
+  "schema": "hermes.answer/v2",
+  "round_id": "r_49ynqmrzj22j",
+  "outcome": "answered",
+  "note": "Pricing is nearly there.",
+  "decided_at": "2026-11-29T15:12:00Z",
+  "design": {
+    "design_review_id": "dr_01jd3k8w2m", "revision": 3, "status": "open", "source_ref": "a1b2c3d+dirty",
+    "overall": { "verdict": null, "note": "Close. Fix pricing, then I'll approve." },
+    "pick": { "mix": ["A", "B"], "note": "A's layout with B's colours" },
+    "variant_scores": [ { "variant": "A", "criterion": "hierarchy", "value": 4, "note": "CTA reads first" } ],
+    "scopes": [
+      { "page": "pricing", "state": "annual", "verdict": "reject", "verdict_revision": 3, "changed": true, "scores": [] },
+      { "page": "home", "state": "default", "verdict": "approve", "verdict_revision": 2, "changed": false, "scores": [] }
+    ],
+    "comments": [
+      { "id": "c7", "status": "open", "change": "new", "page": "pricing", "state": "annual", "variant": "B",
+        "text": "Make the Pro CTA the primary button.", "created_revision": 3, "viewport": 834, "theme": "dark",
+        "thread": [ { "by": "human", "revision": 3, "action": "comment", "text": "Make the Pro CTA the primary button." } ] },
+      { "id": "c4", "status": "open", "change": "reopened", "page": "home", "state": "default", "variant": null,
+        "text": "Hero feels heavy.", "created_revision": 1, "viewport": 1440, "theme": "light",
+        "thread": [
+          { "by": "human", "revision": 1, "action": "comment", "text": "Hero feels heavy." },
+          { "by": "agent", "revision": 2, "action": "resolved", "text": "Cut the hero image to 60vh." },
+          { "by": "human", "revision": 3, "action": "reopened", "text": "Still heavy: it's the type weight." }
+        ] },
+      { "id": "c5", "status": "withdrawn", "change": "withdrawn", "page": "pricing", "state": "annual", "variant": "A",
+        "text": "Show the saving as a badge.", "created_revision": 2, "viewport": 1440, "theme": "light",
+        "thread": [
+          { "by": "human", "revision": 2, "action": "comment", "text": "Show the saving as a badge." },
+          { "by": "human", "revision": 3, "action": "withdrawn", "text": "" }
+        ] }
+    ],
+    "warnings": [ { "code": "root_relative_urls", "files": ["topo/pricing.html"] } ]
+  }
+}

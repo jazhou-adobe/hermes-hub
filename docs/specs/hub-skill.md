@@ -4,6 +4,8 @@ Status: **confirmed by the Human on 2026-11-20**, ticket [How does the Hub Skill
 
 **Amended by the Human on 2026-11-26:** the command is `hermes-hub`, run through the wrapper `<clone>/bin/hermes-hub` ([operations](hub-operations.md)). The Skill source writes it as the placeholder `{{hermes-hub}}`, rendered to the wrapper's absolute path at install and update; `setup claude` registers the MCP server as `hermes-hub` with the same path.
 
+**Amended by the Human on 2026-11-29** ([#53](https://github.com/jazhou-adobe/hermes-hub/issues/53), with the theme line from [#54](https://github.com/jazhou-adobe/hermes-hub/issues/54) and [ADR 0005](../adr/0005-design-theme-and-frame-injection.md)): the Skill gains a §"Design Reviews" and a new `references/design-review.md` ([outline](#design-reviews-section)); Claude Code learns the same from the `hermes_review*` tool descriptions ([design-review.md](design-review.md#mcp)). #54's theme line replaces #53's provisional "honour both `prefers-color-scheme` and `[data-theme]`".
+
 ## Packaging and version
 
 - The **Hub Skill** ships inside the clone as `skill/hermes-hub/`. The Skill, the CLI, the shim and the Hub share **one version**.
@@ -48,7 +50,7 @@ Status: **confirmed by the Human on 2026-11-20**, ticket [How does the Hub Skill
 ## Which door the Skill teaches
 
 - **CLI by default.** `hermes-hub ask` runs as a background job; waiting costs the Agent nothing until the job finishes.
-- **Claude Code uses the MCP tools** (`hermes_ask` and friends) through the shim, with MCP Tasks, so a wait survives exit and `--resume`. Its tool descriptions carry the essentials below in condensed form.
+- **Claude Code uses the MCP tools** (`hermes_ask`, `hermes_review` and friends) through the shim, with MCP Tasks, so a wait survives exit and `--resume`. Its tool descriptions carry the essentials below in condensed form.
 - **MCP on other clients** is not taught: each 50 s re-call would cost a model turn.
 
 ## SKILL.md outline
@@ -79,9 +81,31 @@ Status: **confirmed by the Human on 2026-11-20**, ticket [How does the Hub Skill
    - `hub_unavailable` → tell the Human to run `hermes-hub start` and `hermes-hub doctor`;
    - `flood_cap` → wait for an existing Answer first.
 7. **Identity:** pass `--label` (or `HERMES_LABEL`); `HERMES_HUB_URL` for a non-default port.
-8. **Rules:**
+8. **Design Reviews** (below).
+9. **Rules:**
    - Never ask when `HERMES_ADVISOR` is set.
    - Use only the documented `hermes-hub` commands and MCP tools. **The Skill never mentions the Command Center's own endpoints** (the accepted limit in the [security spec](security.md)).
+
+## Design Reviews section
+
+**`SKILL.md` §"Design Reviews"** is short: when, the commands, the rules. **`references/design-review.md`** covers every `hermes.round/v2` field, four examples (one file, a bundle with variants, a dev server, screenshots), the `hermes.answer/v2` Answer and the errors. Both follow [design-review.md](design-review.md).
+
+- **When:** a Design Review whenever the Human must look at rendered UI to decide (layout, style, variants, flows). A plain Round with an image Attachment is only context for a non-visual decision. Never put a design in `ask`.
+- **Commands:**
+  - `{{hermes-hub}} review submit <abs path|url> [--manifest m.json] [--review <dr-id>] --label <label> --out answer.json` as a background job, with the same never-poll rules as `ask`. A first Revision of one file needs no manifest: `review submit /abs/page.html --title Pricing`.
+  - `--supersedes <round-id>` changes your own pending Revision; never resubmit. On `revision_pending`, `wait` on the Round it names.
+  - `review show <dr-id>` when you resume without the last Answer, or after a `design: null` Answer.
+  - `review close <dr-id>` when the work is abandoned.
+- **Reading the Answer:** act on every open Comment in `design.comments`; `change: reopened` means your fix didn't land. A page × state with `changed: false` and an Approve is done. With an overall Approve and a `pick.mix`, build the mix without another Revision. Fix any `design.warnings`.
+- **Rules:**
+  - Bundles use relative URLs (Vite `base: './'`, no absolute `assetPrefix`).
+  - Don't pin the HMR host (`server.hmr.clientPort` or `host`).
+  - **Theme with `prefers-color-scheme`: the viewer's Light/Dark toggle drives it. Nothing sets `[data-theme]` or `.dark` on your page. Storage is memory-only and resets on every load.** So show states with `?query`/`#hash` targets, never with saved state.
+  - One page × state per target. A variant is a whole alternative, not a toggle inside a page.
+  - Carry every Comment you addressed, list `changed` (from Rev 2, `[]` if nothing changed), and re-send the Rubric on each Revision.
+  - Use absolute paths, and keep secrets out of the folder you name: the Hub copies all of it.
+- **Errors:** `revision_pending` (wait on its `round_id`, or supersede your own), `source_unreachable`, `unsupported_source`, `too_large` (names the `path`), `invalid_round` (pointer).
+- **Not in the Skill:** no `data-review-id` rule (pins are deferred), and nothing about a dev server going down (the Agent is not told).
 
 ## Not in Phase 1
 

@@ -1,0 +1,10 @@
+{
+  "schema": "hermes.round/v2",
+  "review_title": "Habit app onboarding (iPhone screenshots)",
+  "source": { "path": "/Users/jazhou/Git/habit-ios/design/shots" },
+  "context": "SwiftUI, so no HTML: screenshots from the simulator. Light mode only for now.",
+  "pages": [
+    { "id": "welcome", "states": [ { "id": "default", "target": "welcome.png" } ] },
+    { "id": "notify", "label": "Notifications", "states": [ { "id": "default", "target": "notify.png" } ] }
+  ]
+}
