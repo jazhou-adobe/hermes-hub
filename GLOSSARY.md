@@ -165,5 +165,13 @@ The criteria and integer scale an Agent defines on a Revision for the Human's op
 _Avoid_: scorecard, preset
 
 **Carry**:
-The Agent's entry in its next Revision saying it resolved, declined or replied to one Comment, with a note.
-_Avoid_: fix list, response
+The Agent's entry in its next Revision saying it resolved, declined or replied to one Comment, with a note; it takes effect only when the Human sends, and the Human can reopen the Comment before then.
+_Avoid_: fix list, response, ack
+
+**Board**:
+The viewer's overview of every page × state (and variant) of a Revision as live tiles, each opening that page × state in the viewer.
+_Avoid_: grid, gallery, thumbnails
+
+**Storage shim**:
+The stand-in for browser storage that the Hub puts into stored Contents; it keeps nothing between loads.
+_Avoid_: polyfill, overlay
