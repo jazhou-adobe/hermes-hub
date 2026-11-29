@@ -8,7 +8,7 @@ import { exitCodeFor, HubError } from "../errors.ts";
 import { backupNow, manualBackupPath, restoreBackup } from "../hub/backup.ts";
 import { runHub } from "../hub/run.ts";
 import { runningHub } from "../hub/lock.ts";
-import { backupsDir, configPath, dbPath, hubLockPath, remoteAuthPath } from "../paths.ts";
+import { backupsDir, configPath, contentsDir, dbPath, hubLockPath, remoteAuthPath } from "../paths.ts";
 import type { AnyAnswer, Review } from "../schema/types.ts";
 import { serveShim } from "../mcp/shim.ts";
 import { VERSION } from "../version.ts";
@@ -337,7 +337,7 @@ function runBackup(args: string[]): number {
   const dest = positionals[0] ?? manualBackupPath(backupsDir());
   const db = openDb(dbPath());
   try {
-    backupNow(db, dest);
+    backupNow(db, dest, contentsDir());
   } finally {
     db.close();
   }
@@ -355,7 +355,7 @@ function runRestore(args: string[]): number {
     console.error(`hermes-hub restore: a Hub is running at ${holder.url} (pid ${holder.pid}); stop it first with hermes-hub stop`);
     return 1;
   }
-  const aside = restoreBackup(openDb, dbPath(), backup);
+  const aside = restoreBackup(openDb, dbPath(), contentsDir(), backup);
   console.log(`current database saved to ${aside}`);
   console.log(`restored from ${backup}`);
   return 0;

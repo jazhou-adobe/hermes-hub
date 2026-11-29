@@ -3,7 +3,7 @@ import { RemoteAuth, remoteAccessLine } from "./auth.ts";
 import { refreshUncommittedSkills } from "../cli/skill.ts";
 import { loadConfig, type HubConfig } from "../config.ts";
 import { migrationStatus, openDb } from "../db/db.ts";
-import { backupsDir, configPath, dbPath, hubJsonPath, hubLockPath, logPath, remoteAuthPath } from "../paths.ts";
+import { backupsDir, configPath, contentsDir, dbPath, hubJsonPath, hubLockPath, logPath, remoteAuthPath } from "../paths.ts";
 import { VERSION } from "../version.ts";
 import { ensureDailyBackup } from "./backup.ts";
 import { watchConfig } from "./configWatcher.ts";
@@ -80,10 +80,10 @@ export async function runHub(): Promise<number | undefined> {
   );
 
   const backups = backupsDir();
-  ensureDailyBackup(backups, db, config.backups.keep);
+  if (ensureDailyBackup(backups, db, contentsDir(), config.backups.keep)) engine.prune();
   const backupTimer = setInterval(() => {
     try {
-      ensureDailyBackup(backups, db, config.backups.keep);
+      if (ensureDailyBackup(backups, db, contentsDir(), config.backups.keep)) engine.prune();
     } catch (err) {
       logger.log("error", "backup.failed", { error: err instanceof Error ? err.message : String(err) });
     }

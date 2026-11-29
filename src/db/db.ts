@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { backupNow, migrationBackupPath } from "../hub/backup.ts";
-import { backupsDir } from "../paths.ts";
+import { backupsDir, contentsDir } from "../paths.ts";
 
 const MIGRATIONS_DIR = join(import.meta.dir, "migrations");
 
@@ -53,7 +53,7 @@ export function migrate(db: Database): Migration[] {
     );
   }
   if (status.pending.length > 0 && db.filename !== "" && db.filename !== ":memory:") {
-    backupNow(db, migrationBackupPath(backupsDir()));
+    backupNow(db, migrationBackupPath(backupsDir()), contentsDir());
   }
   db.transaction(() => {
     for (const m of status.pending) {

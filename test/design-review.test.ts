@@ -192,7 +192,7 @@ describe("what POST /v1/revisions refuses", () => {
 
     mkdirSync(join(dir, "bundle"));
     const folder = await code({ path: join(dir, "bundle") });
-    expect(folder).toMatchObject({ code: "invalid_round", errors: [{ pointer: "/source" }] });
+    expect(folder).toMatchObject({ code: "invalid_round", errors: [{ pointer: "/source/path", message: "the folder has no files" }] });
 
     // Fields later build slices implement are refused by name, never silently ignored.
     const later = await code({ path: page(dir) }, { pages: [{ id: "home", states: [{ id: "default", target: "pricing.html" }] }] });

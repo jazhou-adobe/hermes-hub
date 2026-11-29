@@ -24,6 +24,11 @@ export interface BackupSettings {
   keep: number;
 }
 
+export interface RetentionSettings {
+  /** Prune a Revision's Contents this many days after a newer Revision arrives; 0 = never (revision-contents spec §5). */
+  contents_days: number;
+}
+
 export interface AdvisorConfig {
   name: string;
   command: string[];
@@ -47,6 +52,7 @@ export interface HubConfig {
   log_level: LogLevel;
   limits: HubLimits;
   backups: BackupSettings;
+  retention: RetentionSettings;
   advisors: AdvisorConfig[];
   autoAsk: AutoAskRule[];
 }
@@ -59,6 +65,7 @@ export interface ConfigSources {
   log_level: ConfigSource;
   limits: Record<keyof HubLimits, ConfigSource>;
   backups: Record<keyof BackupSettings, ConfigSource>;
+  retention: Record<keyof RetentionSettings, ConfigSource>;
   advisors: ConfigSource;
   autoAsk: ConfigSource;
 }
@@ -69,6 +76,7 @@ const DEFAULT_LOG_LEVEL: LogLevel = "info";
 const DEFAULT_LIVE_MS = 2 * 60_000;
 const DEFAULT_IDLE_MS = 30 * 60_000;
 const DEFAULT_BACKUPS_KEEP = 7;
+const DEFAULT_CONTENTS_DAYS = 14;
 const DEFAULT_ADVISOR_TIMEOUT_SECONDS = 300;
 
 function parseAdvisors(raw: unknown, path: string): AdvisorConfig[] {
@@ -126,6 +134,7 @@ export const DEFAULT_CONFIG: HubConfig = {
     revision_files: LIMITS.revision_files,
   },
   backups: { keep: DEFAULT_BACKUPS_KEEP },
+  retention: { contents_days: DEFAULT_CONTENTS_DAYS },
   advisors: [],
   autoAsk: [],
 };
@@ -146,6 +155,7 @@ function defaultSources(): ConfigSources {
       revision_files: "default",
     },
     backups: { keep: "default" },
+    retention: { contents_days: "default" },
     advisors: "default",
     autoAsk: "default",
   };
@@ -157,6 +167,10 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 
 function isPosInt(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v) && v > 0;
+}
+
+function isNonNegInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 0;
 }
 
 interface Picked<T> {
@@ -239,6 +253,10 @@ export function loadConfigDetailed(path: string): LoadedConfig {
   const backupsTable = isRecord(raw.backups) ? raw.backups : undefined;
   const keep = pick(backupsTable, "keep", DEFAULT_CONFIG.backups.keep, isPosInt, path, "backups.keep must be a positive integer");
 
+  if ("retention" in raw && !isRecord(raw.retention)) throw new Error(`${path}: retention must be a table`);
+  const retentionTable = isRecord(raw.retention) ? raw.retention : undefined;
+  const contents_days = pick(retentionTable, "contents_days", DEFAULT_CONFIG.retention.contents_days, isNonNegInt, path, "retention.contents_days must be a non-negative integer (0 = never)");
+
   const advisors = parseAdvisors(raw.advisor, path);
   const autoAsk = parseAutoAsk(raw.auto_ask, path, new Set(advisors.map((a) => a.name)));
 
@@ -258,6 +276,7 @@ export function loadConfigDetailed(path: string): LoadedConfig {
         revision_files: revision_files.value,
       },
       backups: { keep: keep.value },
+      retention: { contents_days: contents_days.value },
       advisors,
       autoAsk,
     },
@@ -276,6 +295,7 @@ export function loadConfigDetailed(path: string): LoadedConfig {
         revision_files: revision_files.source,
       },
       backups: { keep: keep.source },
+      retention: { contents_days: contents_days.source },
       advisors: "advisor" in raw ? "file" : "default",
       autoAsk: "auto_ask" in raw ? "file" : "default",
     },

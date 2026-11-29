@@ -2,13 +2,15 @@
  * Revision Contents (revision-contents spec): reading the path an Agent names, storing each file by
  * its SHA-256 under `contents/sha256/<ab>/<hash>`, and serving stored HTML with the Storage shim.
  *
- * R1 reads a single `.html`/`.htm` file. Bundles, screenshots, single images and Dev-server sources
- * arrive with later slices and are refused as not supported yet.
+ * `{path}` sources: a single `.html`/`.htm` file, a single image, a bundle folder (holds at least one
+ * `.html`/`.htm` file) or a screenshots folder (holds none). Dev-server `{url}` sources are R6's
+ * Preview proxy and stay refused as not supported yet.
  */
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, extname, isAbsolute, join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, extname, isAbsolute, join, sep } from "node:path";
 import type { HubLimits } from "../config.ts";
 import { HubError } from "../errors.ts";
+import type { RevisionWarning } from "../schema/types.ts";
 
 export interface StoredFile {
   /** Relative to the source, `/`-separated, NFC. A single-file source has its own name. */
@@ -19,11 +21,12 @@ export interface StoredFile {
 }
 
 export interface Ingested {
-  kind: "file";
+  kind: "file" | "image" | "bundle" | "screenshots";
   /** The absolute path the Hub read (the named path's real path). */
   source: string;
   files: StoredFile[];
   total_bytes: number;
+  warnings: RevisionWarning[];
 }
 
 const HTML = new Set([".html", ".htm"]);
@@ -60,6 +63,89 @@ function notYet(what: string): HubError {
   });
 }
 
+function noPages(message: string): HubError {
+  return new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: [{ pointer: "/pages", message }] });
+}
+
+/** A file found while walking a folder, not yet read (revision-contents spec §1–2). */
+interface WalkedFile {
+  /** Relative to the folder, `/`-separated, NFC. */
+  relPath: string;
+  /** The real path the Hub will read (resolved through any symlink). */
+  abs: string;
+  size: number;
+}
+
+/**
+ * Walks a folder depth-first, in name order: follows symlinks that stay inside `root`, skips
+ * dot-files and other entry types, and enforces the caps on sizes alone (nothing is read yet).
+ */
+function walkFolder(root: string, limits: HubLimits): WalkedFile[] {
+  const files: WalkedFile[] = [];
+  let totalBytes = 0;
+  const count = (relPath: string, abs: string, size: number): void => {
+    if (size > limits.revision_file_bytes) {
+      throw new HubError("too_large", `${relPath} is over ${limits.revision_file_bytes} bytes`, { limit: "revision_file_bytes", pointer: "/source/path", path: relPath });
+    }
+    if (files.length + 1 > limits.revision_files) {
+      throw new HubError("too_large", `more than ${limits.revision_files} files`, { limit: "revision_files", pointer: "/source/path", path: relPath });
+    }
+    totalBytes += size;
+    if (totalBytes > limits.revision_bytes) {
+      throw new HubError("too_large", `the Revision is over ${limits.revision_bytes} bytes`, { limit: "revision_bytes", pointer: "/source/path", path: relPath });
+    }
+    files.push({ relPath, abs, size });
+  };
+  const visit = (dirAbs: string, dirRel: string): void => {
+    let entries;
+    try {
+      entries = readdirSync(dirAbs, { withFileTypes: true });
+    } catch {
+      throw new HubError("source_unreachable", `cannot read ${dirAbs}`, { pointer: "/source/path", source: dirAbs });
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (entry.name.startsWith(".")) continue; // dot-files, and everything under them, are skipped
+      const abs = join(dirAbs, entry.name);
+      const rel = (dirRel ? `${dirRel}/${entry.name}` : entry.name).normalize("NFC");
+      const lst = lstatSync(abs);
+      if (lst.isSymbolicLink()) {
+        let real: string;
+        try {
+          real = realpathSync(abs);
+        } catch {
+          throw new HubError("invalid_round", "the Revision failed the Hub's checks", {
+            errors: [{ pointer: "/source/path", message: `dangling symlink or cycle: ${rel}` }],
+          });
+        }
+        if (real !== root && !real.startsWith(root + sep)) {
+          throw new HubError("invalid_round", "the Revision failed the Hub's checks", {
+            errors: [{ pointer: "/source/path", message: `symlink leaves the folder: ${rel}` }],
+          });
+        }
+        const target = statSync(real);
+        if (target.isDirectory()) visit(real, rel);
+        else if (target.isFile()) count(rel, real, target.size);
+        // other entry types behind a symlink are skipped, like dot-files
+      } else if (lst.isDirectory()) {
+        visit(abs, rel);
+      } else if (lst.isFile()) {
+        count(rel, abs, lst.size);
+      } // sockets, FIFOs and devices are skipped
+    }
+  };
+  visit(root, "");
+  return files;
+}
+
+const ROOT_RELATIVE = /(?:\b(?:src|href|action)\s*=\s*["'])\/(?!\/)|url\(\s*["']?\/(?!\/)/i;
+
+/** The `root_relative_urls` warning (revision-contents spec §1): scans stored HTML and CSS text. */
+function rootRelativeWarning(files: WalkedFile[]): RevisionWarning[] {
+  const hit = files.filter((f) => /\.(html?|css)$/i.test(f.relPath) && ROOT_RELATIVE.test(readFileSync(f.abs, "utf8"))).map((f) => f.relPath);
+  return hit.length ? [{ code: "root_relative_urls", files: hit }] : [];
+}
+
 /** Reads the source of a Revision document and stores its files. Nothing is kept if it fails. */
 export function ingest(source: { path: string } | { url: string }, limits: HubLimits, contents: string): Ingested {
   if ("url" in source) throw notYet("Dev-server sources");
@@ -69,35 +155,60 @@ export function ingest(source: { path: string } | { url: string }, limits: HubLi
     });
   }
   let real: string;
-  let size: number;
-  let isFile: boolean;
+  let st: ReturnType<typeof statSync>;
   try {
     real = realpathSync(source.path);
-    const st = statSync(real);
-    size = st.size;
-    isFile = st.isFile();
+    st = statSync(real);
   } catch {
     throw new HubError("source_unreachable", `cannot read ${source.path}`, { pointer: "/source/path", source: source.path });
   }
-  if (!isFile) throw notYet("folder sources (bundles and screenshots)");
-  const ext = extname(real).toLowerCase();
-  if (IMAGE.has(ext)) throw notYet("single-image sources");
-  if (!HTML.has(ext)) {
-    throw new HubError("unsupported_source", `${basename(real)} is neither HTML nor an image`, { pointer: "/source/path", reason: "file_type" });
+
+  if (st.isFile()) {
+    const ext = extname(real).toLowerCase();
+    const kind = HTML.has(ext) ? "file" : IMAGE.has(ext) ? "image" : null;
+    if (!kind) throw new HubError("unsupported_source", `${basename(real)} is neither HTML nor an image`, { pointer: "/source/path", reason: "file_type" });
+    const name = basename(real).normalize("NFC");
+    if (st.size > limits.revision_file_bytes) {
+      throw new HubError("too_large", `${name} is over ${limits.revision_file_bytes} bytes`, { limit: "revision_file_bytes", pointer: "/source/path", path: name });
+    }
+    if (st.size > limits.revision_bytes) {
+      throw new HubError("too_large", `the Revision is over ${limits.revision_bytes} bytes`, { limit: "revision_bytes", pointer: "/source/path", path: name });
+    }
+    const bytes = readBytes(real, source.path);
+    const file = store(bytes, contents);
+    return { kind, source: real, files: [{ path: name, ...file, content_type: contentTypeFor(name) }], total_bytes: file.bytes, warnings: [] };
   }
-  if (size > limits.revision_file_bytes || size > limits.revision_bytes) {
-    const limit = size > limits.revision_file_bytes ? "revision_file_bytes" : "revision_bytes";
-    throw new HubError("too_large", `${basename(real)} is over ${limits[limit]} bytes`, { limit, pointer: "/source/path", path: basename(real) });
+
+  // A folder: a bundle (at least one .html/.htm file) or screenshots (none).
+  const walked = walkFolder(real, limits);
+  if (walked.length === 0) {
+    throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: [{ pointer: "/source/path", message: "the folder has no files" }] });
   }
-  let bytes: Uint8Array;
+  const hasHtml = walked.some((f) => HTML.has(extname(f.relPath).toLowerCase()));
+  if (hasHtml && !walked.some((f) => f.relPath === "index.html")) {
+    throw noPages("a bundle without index.html needs pages[] (not supported yet)");
+  }
+  if (!hasHtml && walked.length > 1) {
+    throw noPages("more than one screenshot needs pages[] (not supported yet)");
+  }
+  const warnings = rootRelativeWarning(walked);
+  const files: StoredFile[] = [];
+  let total_bytes = 0;
+  for (const f of walked) {
+    const bytes = readBytes(f.abs, source.path);
+    const stored = store(bytes, contents);
+    total_bytes += stored.bytes;
+    files.push({ path: f.relPath, ...stored, content_type: contentTypeFor(f.relPath) });
+  }
+  return { kind: hasHtml ? "bundle" : "screenshots", source: real, files, total_bytes, warnings };
+}
+
+function readBytes(abs: string, named: string): Uint8Array {
   try {
-    bytes = readFileSync(real);
+    return readFileSync(abs);
   } catch {
-    throw new HubError("source_unreachable", `cannot read ${source.path}`, { pointer: "/source/path", source: source.path });
+    throw new HubError("source_unreachable", `cannot read ${named}`, { pointer: "/source/path", source: named });
   }
-  const name = basename(real).normalize("NFC");
-  const file = store(bytes, contents);
-  return { kind: "file", source: real, files: [{ path: name, ...file, content_type: contentTypeFor(name) }], total_bytes: file.bytes };
 }
 
 /** Writes `bytes` to `contents/tmp/<random>`, then renames it to its hash (or drops it if that exists). */
@@ -122,6 +233,47 @@ function store(bytes: Uint8Array, contents: string): { sha256: string; bytes: nu
 
 export function contentPath(contents: string, sha256: string): string {
   return join(contents, "sha256", sha256.slice(0, 2), sha256);
+}
+
+/**
+ * Pruning (revision-contents spec §5): unlinks every file in `contents/sha256/` whose hash is not in
+ * `liveHashes` (every unpruned Revision's manifest), and empties `contents/tmp/`. Returns the bytes freed.
+ */
+export function sweepOrphans(contents: string, liveHashes: ReadonlySet<string>): number {
+  let freed = 0;
+  const shaRoot = join(contents, "sha256");
+  if (existsSync(shaRoot)) {
+    for (const ab of readdirSync(shaRoot)) {
+      const dir = join(shaRoot, ab);
+      if (!statSync(dir).isDirectory()) continue;
+      for (const hash of readdirSync(dir)) {
+        if (liveHashes.has(hash)) continue;
+        const file = join(dir, hash);
+        freed += statSync(file).size;
+        rmSync(file, { force: true });
+      }
+    }
+  }
+  rmSync(join(contents, "tmp"), { recursive: true, force: true });
+  return freed;
+}
+
+/** Settings → Storage (revision-contents spec §8): the size and file count of the unique files in `contents/sha256/`. */
+export function contentsStats(contents: string): { bytes: number; files: number } {
+  let bytes = 0;
+  let files = 0;
+  const shaRoot = join(contents, "sha256");
+  if (existsSync(shaRoot)) {
+    for (const ab of readdirSync(shaRoot)) {
+      const dir = join(shaRoot, ab);
+      if (!statSync(dir).isDirectory()) continue;
+      for (const hash of readdirSync(dir)) {
+        bytes += statSync(join(dir, hash)).size;
+        files++;
+      }
+    }
+  }
+  return { bytes, files };
 }
 
 /**

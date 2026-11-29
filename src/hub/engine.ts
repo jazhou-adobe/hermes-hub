@@ -22,7 +22,7 @@ import {
   type SessionRequest,
 } from "../schema/validate.ts";
 import { contentsDir } from "../paths.ts";
-import { contentPath, ingest } from "./contents.ts";
+import { contentPath, contentsStats, ingest, sweepOrphans } from "./contents.ts";
 import { VERSION } from "../version.ts";
 import {
   buildPrompt,
@@ -187,6 +187,9 @@ export interface StorageInfo {
   db_bytes: number;
   /** Bytes of Attachment content across every stored Round (their share of the database). */
   attachment_bytes: number;
+  /** Settings → Storage (revision-contents spec §8): the unique files in `contents/sha256/`. */
+  contents_bytes: number;
+  contents_files: number;
   rounds: number;
 }
 
@@ -603,7 +606,7 @@ export class Engine {
     const stored = ingest(rev.source, this.limits, this.contents);
     const id = newId("r_");
     const { supersedes: _supersedes, ...docToStore } = rev; // the stored document never carries supersedes
-    const warnings: RevisionWarning[] = [];
+    const warnings: RevisionWarning[] = stored.warnings;
     const events: HubEvent[] = [];
     let design_review_id!: string;
     let revisionN!: number;
@@ -1263,7 +1266,57 @@ export class Engine {
       }
     }
     const db_path = this.db.filename === ":memory:" ? "" : this.db.filename;
-    return { db_path, db_bytes: this.dbSizeBytes(), attachment_bytes, rounds: rows.length };
+    const stats = contentsStats(this.contents);
+    return { db_path, db_bytes: this.dbSizeBytes(), attachment_bytes, contents_bytes: stats.bytes, contents_files: stats.files, rounds: rows.length };
+  }
+
+  /**
+   * Pruning (revision-contents spec §5): called once after each day's backup is taken. Marks a
+   * Revision `pruned_at` once a later one exists for the same Design Review (by number or by
+   * Supersede) and `contents_days` have passed since that later one arrived — never the latest, and
+   * never one that received an Approve — then sweeps `contents/sha256/` down to what an unpruned
+   * manifest still refers to.
+   */
+  prune(): { revisions_pruned: number; bytes_unlinked: number } {
+    const days = this.config.retention.contents_days;
+    let revisions_pruned = 0;
+    if (days > 0) {
+      const cutoffMs = this.clock.now() - days * 86_400_000;
+      const candidates = this.db
+        .query<{ round_id: string; design_review_id: string; rowid: number }, []>(
+          "SELECT round_id, design_review_id, rowid FROM revisions WHERE pruned_at IS NULL AND got_approve = 0",
+        )
+        .all();
+      const toPrune: string[] = [];
+      for (const c of candidates) {
+        const newer = this.db
+          .query<{ received_at: string }, [string, number]>(
+            `SELECT r.received_at FROM revisions rv JOIN rounds r ON r.id = rv.round_id
+             WHERE rv.design_review_id = ? AND rv.rowid > ? ORDER BY rv.rowid LIMIT 1`,
+          )
+          .get(c.design_review_id, c.rowid);
+        if (newer && Date.parse(newer.received_at) <= cutoffMs) toPrune.push(c.round_id);
+      }
+      if (toPrune.length) {
+        const now = this.now();
+        const mark = this.db.query("UPDATE revisions SET pruned_at = ? WHERE round_id = ?");
+        this.db.transaction(() => {
+          for (const id of toPrune) mark.run(now, id);
+        })();
+      }
+      revisions_pruned = toPrune.length;
+    }
+    const live = new Set(
+      this.db
+        .query<{ sha256: string }, []>(
+          "SELECT DISTINCT rf.sha256 FROM revision_files rf JOIN revisions rv ON rv.round_id = rf.round_id WHERE rv.pruned_at IS NULL",
+        )
+        .all()
+        .map((r) => r.sha256),
+    );
+    const bytes_unlinked = sweepOrphans(this.contents, live);
+    this.logger.log("info", "contents.pruned", { revisions: revisions_pruned, bytes_unlinked });
+    return { revisions_pruned, bytes_unlinked };
   }
 
   // ── Policies ────────────────────────────────────────────────────────────
@@ -1517,8 +1570,10 @@ export class Engine {
     const rev = this.revisionRow(roundId);
     if (!rev) return null;
     const dr = this.db.query<{ title: string; status: RevisionView["status"] }, [string]>("SELECT title, status FROM design_reviews WHERE id = ?").get(rev.design_review_id)!;
-    // R1: pages are left out, so the Revision opens on its one stored file.
-    const entry = this.db.query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY rowid LIMIT 1").get(roundId);
+    // R1/R2: pages are left out, so the Revision opens on index.html (bundles) or its one file (everything else).
+    const entry = this.db
+      .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
+      .get(roundId);
     const serving = entry && this.revisionFile(rev.token, entry.path);
     return {
       design_review_id: rev.design_review_id,
