@@ -127,6 +127,41 @@ export interface PendingStatus {
 
 export type Verdict = "approve" | "reject" | null;
 
+export interface VariantDoc {
+  id: string;
+  label: string;
+}
+
+export interface StateDoc {
+  id: string;
+  label?: string;
+  target?: string;
+  /** Keyed by declared variant id. */
+  targets?: Record<string, string>;
+}
+
+export interface PageDoc {
+  id: string;
+  label?: string;
+  states: StateDoc[];
+}
+
+export interface ScopeRef {
+  page: string;
+  state: string;
+}
+
+export interface CarryEntryDoc {
+  comment: string;
+  disposition: "resolved" | "declined" | "reply";
+  note: string;
+}
+
+export interface RubricDoc {
+  scale: { min: number; max: number; labels?: Record<string, string> };
+  criteria: { id: string; label: string; detail?: Markdown }[];
+}
+
 /** A `hermes.round/v2` document: one Revision of a Design Review. */
 export interface RevisionDoc {
   schema: "hermes.round/v2";
@@ -134,11 +169,11 @@ export interface RevisionDoc {
   design_review_id?: string;
   review_title?: string;
   context?: Markdown;
-  variants?: unknown[];
-  pages?: unknown[];
-  changed?: unknown[];
-  carry?: unknown[];
-  rubric?: unknown;
+  variants?: VariantDoc[];
+  pages?: PageDoc[];
+  changed?: ScopeRef[];
+  carry?: CarryEntryDoc[];
+  rubric?: RubricDoc;
   source_ref?: string;
   recommended?: string;
   supersedes?: string;
@@ -155,7 +190,30 @@ export interface ScopeFeedback {
   verdict: Verdict;
   verdict_revision: number | null;
   changed: boolean;
+  hmr_generation?: number;
   scores: { criterion: string; value: number; note?: string }[];
+}
+
+export interface ThreadEntryDoc {
+  by: "human" | "agent";
+  revision: number;
+  action: "comment" | "resolved" | "declined" | "reply" | "reopened" | "withdrawn";
+  text: string;
+}
+
+export interface CommentDoc {
+  id: string;
+  status: "open" | "resolved" | "declined" | "withdrawn";
+  change: "new" | "reopened" | "resolved" | "withdrawn" | null;
+  page: string;
+  state: string;
+  variant: string | null;
+  text: string;
+  created_revision: number;
+  viewport: 1440 | 834 | 390;
+  theme: "light" | "dark";
+  hmr_generation?: number;
+  thread: ThreadEntryDoc[];
 }
 
 /** The `design` value of an answered Revision (`hermes.answer/v2`). */
@@ -168,7 +226,7 @@ export interface DesignFeedback {
   pick: { variant: string } | { mix: string[]; note: string } | null;
   variant_scores: { variant: string; criterion: string; value: number; note?: string }[];
   scopes: ScopeFeedback[];
-  comments: unknown[];
+  comments: CommentDoc[];
   warnings: RevisionWarning[];
 }
 
@@ -195,5 +253,5 @@ export interface Review {
   latest_revision: number;
   pending: { round_id: string; revision: number; callsign: string } | null;
   scopes: { page: string; state: string; verdict: Verdict; verdict_revision: number | null }[];
-  comments: unknown[];
+  comments: CommentDoc[];
 }

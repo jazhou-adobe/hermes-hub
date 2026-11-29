@@ -7,8 +7,26 @@ import { HubError } from "../errors.ts";
 import { canonicalJson, hubChecks, oversizedAttachment } from "../schema/checks.ts";
 import { effectivePolicy } from "../schema/policy.ts";
 import { DEFAULT_SETTINGS, mergeSettings, type HubSettings } from "../settings.ts";
-import type { Answer, AnyAnswer, DesignFeedback, Outcome, PendingStatus, QuestionValue, Review, RevisionAnswer, RevisionDoc, RevisionWarning, Round, Verdict } from "../schema/types.ts";
+import type {
+  Answer,
+  AnyAnswer,
+  CommentDoc,
+  DesignFeedback,
+  Outcome,
+  PendingStatus,
+  QuestionValue,
+  Review,
+  RevisionAnswer,
+  RevisionDoc,
+  RevisionWarning,
+  Round,
+  ScopeFeedback,
+  ScopeRef,
+  ThreadEntryDoc,
+  Verdict,
+} from "../schema/types.ts";
 import {
+  isCommentDrafts,
   isDismissInput,
   isDraft,
   isRedirectInput,
@@ -18,11 +36,13 @@ import {
   validateRevision,
   validateRound,
   validationIssues,
+  type CommentDraftsDoc,
   type Draft,
+  type RevisionSendInput,
   type SessionRequest,
 } from "../schema/validate.ts";
 import { contentsDir } from "../paths.ts";
-import { contentPath, contentsStats, ingest, sweepOrphans } from "./contents.ts";
+import { contentPath, contentsStats, ingest, sweepOrphans, type StoredFile } from "./contents.ts";
 import { VERSION } from "../version.ts";
 import {
   buildPrompt,
@@ -91,6 +111,7 @@ interface DesignReviewRow {
   status: Review["status"];
   created_at: string;
   updated_at: string;
+  comment_drafts: string;
 }
 
 /** What the Command Center needs to show a Revision: its Design Review and the sandboxed frame. */
@@ -105,6 +126,7 @@ export interface RevisionView {
   /** `/r/<token>/<entry>`: the first page × state's render, or null once it no longer serves. */
   frame: string | null;
   warnings: RevisionWarning[];
+  comment_drafts: CommentDraftsDoc;
 }
 
 interface AdvisorRunRow {
@@ -277,20 +299,112 @@ const SUPPORTED_SCHEMAS = ["hermes.round/v1", "hermes.round/v2"];
 /** Each submit route takes one schema (design-review spec: HTTP). */
 const ROUND_SCHEMA = "hermes.round/v1";
 const REVISION_SCHEMA = "hermes.round/v2";
-/** Fields of a Revision document that later build slices (R4: Comments, Carry, Verdicts, Pick, Rubric) implement; refused until then. */
-const NOT_YET: readonly (keyof RevisionDoc)[] = ["pages", "variants", "carry", "rubric", "recommended"];
-/** R1/R2: pages are not supported yet, so every Revision has exactly this one page × state (R4 replaces it). */
+/** R1–R3: every Revision has exactly this one page × state when `pages[]` is left out. */
 const DEFAULT_SCOPES: readonly { page: string; state: string }[] = [{ page: "main", state: "default" }];
 
-/** `changed` may only name a known page × state; pages are not supported yet, so only `main`/`default` exists. */
-function validateChanged(changed: unknown[] | undefined): void {
+/** `changed` (and `targets` keys) may only name a page × state this Revision actually declares. */
+function validateChanged(changed: unknown[] | undefined, scopesNow: readonly ScopeRef[]): void {
   if (!changed) return;
-  const known = new Set(DEFAULT_SCOPES.map((s) => `${s.page}/${s.state}`));
-  const bad = (changed as { page: string; state: string }[]).findIndex((c) => !known.has(`${c.page}/${c.state}`));
+  const known = new Set(scopesNow.map((s) => `${s.page}/${s.state}`));
+  const bad = (changed as ScopeRef[]).findIndex((c) => !known.has(`${c.page}/${c.state}`));
   if (bad !== -1) {
-    throw new HubError("invalid_round", "changed names an unknown page × state (pages are not supported yet)", {
-      errors: [{ pointer: `/changed/${bad}`, message: "unknown page × state: pages are not supported yet" }],
+    throw new HubError("invalid_round", "changed names a page × state this Revision does not declare", {
+      errors: [{ pointer: `/changed/${bad}`, message: "unknown page × state" }],
     });
+  }
+}
+
+/** This Revision's page × state list, in viewer order (design-review spec: Pages, states and targets). */
+function revisionScopes(doc: RevisionDoc): ScopeRef[] {
+  if (!doc.pages?.length) return DEFAULT_SCOPES.slice();
+  return doc.pages.flatMap((p) => p.states.map((s) => ({ page: p.id, state: s.id })));
+}
+
+/** The first page × state's render: the viewer opens here, and the Feed card frames it (R1 default). */
+function firstTarget(doc: RevisionDoc): string | undefined {
+  const state = doc.pages?.[0]?.states[0];
+  if (!state) return undefined;
+  return state.target ?? Object.values(state.targets ?? {})[0];
+}
+
+/** `scale.min < scale.max`, and every `labels` key within the scale (design-review spec: Hub checks). */
+function validateRubric(rubric: RevisionDoc["rubric"]): { pointer: string; message: string }[] {
+  if (!rubric) return [];
+  const errors: { pointer: string; message: string }[] = [];
+  if (rubric.scale.min >= rubric.scale.max) errors.push({ pointer: "/rubric/scale", message: "min must be less than max" });
+  for (const key of Object.keys(rubric.scale.labels ?? {})) {
+    const n = Number(key);
+    if (n < rubric.scale.min || n > rubric.scale.max) errors.push({ pointer: `/rubric/scale/labels/${key}`, message: "outside the scale" });
+  }
+  return errors;
+}
+
+/** A target, stripped of its `?query`/`#hash`, resolved against what `ingest` actually stored. */
+function targetPath(target: string): string {
+  return target.split(/[?#]/)[0]!;
+}
+
+/**
+ * Every `target`/`targets` entry resolves to a stored file, `targets` keys name a declared variant,
+ * and `recommended` names a declared variant too (design-review spec: Hub checks beyond the schema).
+ */
+function validatePagesTargets(rev: RevisionDoc, files: StoredFile[]): { pointer: string; message: string }[] {
+  const errors: { pointer: string; message: string }[] = [];
+  const known = new Set(files.map((f) => f.path));
+  const variantIds = new Set((rev.variants ?? []).map((v) => v.id));
+  for (const [pi, page] of (rev.pages ?? []).entries()) {
+    for (const [si, state] of page.states.entries()) {
+      const pointer = `/pages/${pi}/states/${si}`;
+      if (state.target !== undefined && !known.has(targetPath(state.target))) {
+        errors.push({ pointer: `${pointer}/target`, message: `names a missing file: ${targetPath(state.target)}` });
+      }
+      for (const [variantId, target] of Object.entries(state.targets ?? {})) {
+        if (!variantIds.has(variantId)) errors.push({ pointer: `${pointer}/targets/${variantId}`, message: "names an undeclared variant" });
+        if (!known.has(targetPath(target))) errors.push({ pointer: `${pointer}/targets/${variantId}`, message: `names a missing file: ${targetPath(target)}` });
+      }
+    }
+  }
+  if (rev.recommended !== undefined && !variantIds.has(rev.recommended)) {
+    errors.push({ pointer: "/recommended", message: "names an undeclared variant" });
+  }
+  return errors;
+}
+
+/**
+ * The Send's Pick, Rubric scores and per-scope Verdicts against this Revision's own document: Pick
+ * and scores only make sense for what the Revision actually declared (design-review spec: Pick,
+ * Rubric and scores).
+ */
+function validateSendAgainstDoc(doc: RevisionDoc, input: RevisionSendInput): { pointer: string; message: string }[] {
+  const errors: { pointer: string; message: string }[] = [];
+  const variantIds = new Set((doc.variants ?? []).map((v) => v.id));
+  if (input.pick) {
+    if (variantIds.size === 0) errors.push({ pointer: "/pick", message: "only valid on a Revision with variants" });
+    else for (const id of "variant" in input.pick ? [input.pick.variant] : input.pick.mix) {
+      if (!variantIds.has(id)) errors.push({ pointer: "/pick", message: `unknown variant: ${id}` });
+    }
+  }
+  (input.variant_scores ?? []).forEach((vs, i) => {
+    if (variantIds.size === 0) errors.push({ pointer: `/variant_scores/${i}`, message: "only valid on a Revision with variants" });
+    else if (!variantIds.has(vs.variant)) errors.push({ pointer: `/variant_scores/${i}/variant`, message: "unknown variant" });
+    validateScoreAgainstRubric(doc.rubric, vs, `/variant_scores/${i}`, errors);
+  });
+  const known = new Set(revisionScopes(doc).map((s) => `${s.page}/${s.state}`));
+  (input.scopes ?? []).forEach((sd, i) => {
+    if (!known.has(`${sd.page}/${sd.state}`)) errors.push({ pointer: `/scopes/${i}`, message: "unknown page × state" });
+    (sd.scores ?? []).forEach((sc, j) => validateScoreAgainstRubric(doc.rubric, sc, `/scopes/${i}/scores/${j}`, errors));
+  });
+  return errors;
+}
+
+function validateScoreAgainstRubric(rubric: RevisionDoc["rubric"], score: { criterion: string; value: number }, pointer: string, errors: { pointer: string; message: string }[]): void {
+  if (!rubric) {
+    errors.push({ pointer, message: "this Revision has no rubric" });
+    return;
+  }
+  if (!rubric.criteria.some((c) => c.id === score.criterion)) errors.push({ pointer: `${pointer}/criterion`, message: "unknown criterion" });
+  else if (score.value < rubric.scale.min || score.value > rubric.scale.max) {
+    errors.push({ pointer: `${pointer}/value`, message: `outside the scale ${rubric.scale.min}..${rubric.scale.max}` });
   }
 }
 const LOCAL_DEV_URL = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\]):/;
@@ -600,10 +714,21 @@ export class Engine {
     const schemaErrors = validateRevision(doc);
     if (schemaErrors.length) throw new HubError("invalid_round", "the Revision does not match hermes.round/v2", { errors: schemaErrors });
     const rev = doc as RevisionDoc;
-    const notYet = NOT_YET.filter((k) => rev[k] !== undefined).map((k) => ({ pointer: `/${k}`, message: "not supported yet" }));
-    if (notYet.length) throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: notYet });
+    const pagesErrors = validateRubric(rev.rubric);
+    if (pagesErrors.length) throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: pagesErrors });
 
     const stored = ingest(rev.source, this.limits, this.contents);
+    if (!rev.pages?.length) {
+      // pages[] left out: the default page needs one definite render (design-review spec: "pages left out").
+      if (stored.kind === "bundle" && !stored.files.some((f) => f.path === "index.html")) {
+        throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: [{ pointer: "/pages", message: "a bundle without index.html needs pages[]" }] });
+      }
+      if (stored.kind === "screenshots" && stored.files.length > 1) {
+        throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: [{ pointer: "/pages", message: "more than one screenshot needs pages[]" }] });
+      }
+    }
+    const targetErrors = validatePagesTargets(rev, stored.files);
+    if (targetErrors.length) throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: targetErrors });
     const id = newId("r_");
     const { supersedes: _supersedes, ...docToStore } = rev; // the stored document never carries supersedes
     const warnings: RevisionWarning[] = stored.warnings;
@@ -664,11 +789,13 @@ export class Engine {
           .query("INSERT INTO design_reviews (id, title, status, created_at, updated_at) VALUES (?, ?, 'in_review', ?, ?)")
           .run(design_review_id, title, received_at, received_at);
       }
-
+      const carryErrors = this.validateCarry(design_review_id, rev.carry);
+      if (carryErrors.length) throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: carryErrors });
+      const scopesNow = revisionScopes(rev);
       if (revisionN >= 2 && rev.changed === undefined) {
         throw new HubError("invalid_round", "changed is required from Revision 2 on", { errors: [{ pointer: "/changed", message: "required" }] });
       }
-      validateChanged(rev.changed);
+      validateChanged(rev.changed, scopesNow);
 
       const round: Round = { schema: ROUND_SCHEMA, title: `${title} · Rev ${revisionN}`, ...(rev.context ? { context: rev.context } : {}), questions: [] };
       this.db
@@ -717,6 +844,7 @@ export class Engine {
     const dr = this.designReviewRow(drId);
     const latest = this.db.query<{ n: number }, [string]>("SELECT max(n) AS n FROM revisions WHERE design_review_id = ?").get(drId)!.n!;
     const pending = this.pendingRevisionOf(drId);
+    const scopesNow = revisionScopes(this.latestRevisionDoc(drId));
     return {
       design_review_id: dr.id,
       title: dr.title,
@@ -725,9 +853,11 @@ export class Engine {
       pending: pending
         ? { round_id: pending.round_id, revision: pending.n, callsign: this.callsigns().get(pending.session_id) ?? pending.session_id }
         : null,
-      // R1/R2: pages are not supported yet; R4 fills in real Verdicts and Comments.
-      scopes: DEFAULT_SCOPES.map((s) => ({ ...s, verdict: null, verdict_revision: null })),
-      comments: [],
+      scopes: scopesNow.map((s) => {
+        const row = this.scopeRow(drId, s.page, s.state);
+        return { page: s.page, state: s.state, verdict: row?.verdict ?? null, verdict_revision: row?.verdict_revision ?? null };
+      }),
+      comments: this.openComments(drId),
     };
   }
 
@@ -764,6 +894,165 @@ export class Engine {
   private nextRevisionNumber(drId: string): number {
     return (this.db.query<{ m: number | null }, [string]>("SELECT max(n) AS m FROM revisions WHERE design_review_id = ?").get(drId)!.m ?? 0) + 1;
   }
+
+  /** The latest Revision's own document (design-review spec: `review show`'s `scopes` are the latest Revision's). */
+  private latestRevisionDoc(drId: string): RevisionDoc {
+    return JSON.parse(this.db.query<{ document: string }, [string]>("SELECT document FROM revisions WHERE design_review_id = ? ORDER BY rowid DESC LIMIT 1").get(drId)!.document);
+  }
+
+  /** An unknown id, an id already closed, or the same id twice (design-review spec: Hub checks beyond the schema). */
+  private validateCarry(drId: string, carry: { comment: string }[] | undefined): { pointer: string; message: string }[] {
+    if (!carry?.length) return [];
+    const errors: { pointer: string; message: string }[] = [];
+    const seen = new Set<string>();
+    carry.forEach((c, i) => {
+      if (seen.has(c.comment)) {
+        errors.push({ pointer: `/carry/${i}/comment`, message: "the same Comment twice" });
+        return;
+      }
+      seen.add(c.comment);
+      const row = this.db.query<{ status: string }, [string, string]>("SELECT status FROM comments WHERE design_review_id = ? AND id = ?").get(drId, c.comment);
+      if (!row) errors.push({ pointer: `/carry/${i}/comment`, message: "unknown Comment" });
+      else if (row.status !== "open") errors.push({ pointer: `/carry/${i}/comment`, message: "already closed" });
+    });
+    return errors;
+  }
+
+  private scopeRow(drId: string, page: string, state: string): { verdict: Verdict; verdict_revision: number | null } | null {
+    return this.db
+      .query<{ verdict: Verdict; verdict_revision: number | null }, [string, string, string]>(
+        "SELECT verdict, verdict_revision FROM scopes WHERE design_review_id = ? AND page = ? AND state = ?",
+      )
+      .get(drId, page, state);
+  }
+
+  private upsertScope(drId: string, page: string, state: string, verdict: Verdict, verdict_revision: number | null): void {
+    this.db
+      .query(
+        `INSERT INTO scopes (design_review_id, page, state, verdict, verdict_revision) VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT (design_review_id, page, state) DO UPDATE SET verdict = excluded.verdict, verdict_revision = excluded.verdict_revision`,
+      )
+      .run(drId, page, state, verdict, verdict_revision);
+  }
+
+  private nextCommentId(drId: string): string {
+    const n = this.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM comments WHERE design_review_id = ?").get(drId)!.n;
+    return `c${n + 1}`;
+  }
+
+  private commentThread(drId: string, id: string): ThreadEntryDoc[] {
+    return this.db
+      .query<ThreadEntryDoc, [string, string]>("SELECT by, revision, action, text FROM comment_thread WHERE design_review_id = ? AND comment_id = ? ORDER BY rowid")
+      .all(drId, id);
+  }
+
+  private appendThread(drId: string, id: string, entry: ThreadEntryDoc): void {
+    this.db
+      .query("INSERT INTO comment_thread (design_review_id, comment_id, by, revision, action, text) VALUES (?, ?, ?, ?, ?, ?)")
+      .run(drId, id, entry.by, entry.revision, entry.action, entry.text);
+  }
+
+  private toCommentDoc(
+    row: { id: string; page: string; state: string; variant: string | null; status: CommentDoc["status"]; created_revision: number; viewport: CommentDoc["viewport"]; theme: CommentDoc["theme"]; hmr_generation: number | null },
+    change: CommentDoc["change"],
+    thread: ThreadEntryDoc[],
+  ): CommentDoc {
+    return {
+      id: row.id,
+      status: row.status,
+      change,
+      page: row.page,
+      state: row.state,
+      variant: row.variant,
+      text: thread[0]!.text,
+      created_revision: row.created_revision,
+      viewport: row.viewport,
+      theme: row.theme,
+      ...(row.hmr_generation !== null ? { hmr_generation: row.hmr_generation } : {}),
+      thread,
+    };
+  }
+
+  /** Every open Comment, in the Answer/REVIEW shape, `change: null` (design-review spec: `review show`, "design"). */
+  private openComments(drId: string): CommentDoc[] {
+    const rows = this.db
+      .query<
+        { id: string; page: string; state: string; variant: string | null; status: CommentDoc["status"]; created_revision: number; viewport: CommentDoc["viewport"]; theme: CommentDoc["theme"]; hmr_generation: number | null },
+        [string]
+      >("SELECT id, page, state, variant, status, created_revision, viewport, theme, hmr_generation FROM comments WHERE design_review_id = ? AND status = 'open' ORDER BY id")
+      .all(drId);
+    return rows.map((r) => this.toCommentDoc(r, null, this.commentThread(drId, r.id)));
+  }
+
+  /**
+   * Applies the Agent's `carry[]` (this Revision's document) and then the Human's drafted new
+   * Comments, resolves, reopens and withdrawals, in that order: a Human Reopen in the Draft wins
+   * over a Carry proposed this same Send (design-review spec: Carry). Call inside the Send
+   * transaction; clears the Design Review's `comment_drafts`.
+   */
+  private applyCommentsOnSend(drId: string, revisionN: number, doc: RevisionDoc): void {
+    for (const c of doc.carry ?? []) {
+      if (c.disposition === "reply") {
+        this.appendThread(drId, c.comment, { by: "agent", revision: revisionN, action: "reply", text: c.note });
+        continue;
+      }
+      this.db.query("UPDATE comments SET status = ? WHERE design_review_id = ? AND id = ?").run(c.disposition, drId, c.comment);
+      this.appendThread(drId, c.comment, { by: "agent", revision: revisionN, action: c.disposition, text: c.note });
+    }
+
+    const dr = this.designReviewRow(drId);
+    const drafts: CommentDraftsDoc = JSON.parse(dr.comment_drafts);
+    for (const id of drafts.resolve) {
+      this.db.query("UPDATE comments SET status = 'resolved' WHERE design_review_id = ? AND id = ? AND status = 'open'").run(drId, id);
+      this.appendThread(drId, id, { by: "human", revision: revisionN, action: "resolved", text: "" });
+    }
+    for (const { comment, reason } of drafts.reopen) {
+      this.db.query("UPDATE comments SET status = 'open' WHERE design_review_id = ? AND id = ?").run(drId, comment);
+      this.appendThread(drId, comment, { by: "human", revision: revisionN, action: "reopened", text: reason });
+    }
+    for (const id of drafts.withdraw) {
+      this.db.query("UPDATE comments SET status = 'withdrawn' WHERE design_review_id = ? AND id = ?").run(drId, id);
+      this.appendThread(drId, id, { by: "human", revision: revisionN, action: "withdrawn", text: "" });
+    }
+    for (const n of drafts.new) {
+      const id = this.nextCommentId(drId);
+      this.db
+        .query(
+          `INSERT INTO comments (id, design_review_id, page, state, variant, text, status, created_revision, viewport, theme)
+           VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+        )
+        .run(id, drId, n.page, n.state, n.variant ?? null, n.text, revisionN, n.viewport, n.theme);
+      this.appendThread(drId, id, { by: "human", revision: revisionN, action: "comment", text: n.text });
+    }
+    this.db
+      .query("UPDATE design_reviews SET comment_drafts = ? WHERE id = ?")
+      .run(JSON.stringify({ new: [], resolve: [], reopen: [], withdraw: [] }), drId);
+  }
+
+  /**
+   * This Send's `design.comments` (design-review spec, "The design value"): every open Comment, plus
+   * every Comment the Human changed this Send (new, reopened, resolved, withdrawn). Comments the
+   * Agent closed and the Human did not reopen are left out.
+   */
+  private answerComments(drId: string, revisionN: number): CommentDoc[] {
+    const rows = this.db
+      .query<
+        { id: string; page: string; state: string; variant: string | null; status: CommentDoc["status"]; created_revision: number; viewport: CommentDoc["viewport"]; theme: CommentDoc["theme"]; hmr_generation: number | null },
+        [string]
+      >("SELECT id, page, state, variant, status, created_revision, viewport, theme, hmr_generation FROM comments WHERE design_review_id = ? ORDER BY id")
+      .all(drId);
+    const out: CommentDoc[] = [];
+    for (const r of rows) {
+      const thread = this.commentThread(drId, r.id);
+      const last = thread.at(-1)!;
+      const changedThisSend = last.by === "human" && last.revision === revisionN && (last.action === "reopened" || last.action === "resolved" || last.action === "withdrawn");
+      const change: CommentDoc["change"] = r.created_revision === revisionN ? "new" : changedThisSend ? (last.action as CommentDoc["change"]) : null;
+      if (r.status !== "open" && change === null) continue; // the Agent already knows about a closed Comment it didn't just reopen
+      out.push(this.toCommentDoc(r, change, thread));
+    }
+    return out;
+  }
+
   /** At most `pending_per_session` pending Rounds (Revisions included) per session (round-lifecycle spec, rule 11). */
   private checkFloodCap(session: SessionRow): void {
     const pending = this.db
@@ -960,6 +1249,13 @@ export class Engine {
     this.emit([{ type: "draft.saved", round_id: id, draft }]);
   }
 
+  /** The Human's unsent new Comments, Reopens and Withdrawals, on the Design Review (design-review spec: Drafts). */
+  saveCommentDrafts(drId: string, draft: unknown): void {
+    if (!isCommentDrafts(draft)) throw new HubError("invalid_answer", "malformed comment Drafts", { errors: validationIssues(isCommentDrafts.errors) });
+    this.designReviewRow(drId); // throws not_found
+    this.db.query("UPDATE design_reviews SET comment_drafts = ? WHERE id = ?").run(JSON.stringify(draft), drId);
+  }
+
   /** Whether this Round is a Revision of a Design Review (the Command Center's Send differs). */
   isRevision(id: string): boolean {
     return this.revisionRow(id) !== null;
@@ -999,15 +1295,17 @@ export class Engine {
     return this.humanEnd(row, "answered", { ...(input.note ? { note: input.note } : {}) }, human, true) as Answer; // a plain Round always ends with v1
   }
 
-  /** Send on a Revision (design-review spec): the overall Verdict and its note, plus the Round note. */
+  /** Send on a Revision (design-review spec): the overall Verdict, page × state Verdicts, Pick, Rubric scores. */
   sendRevision(id: string, input: unknown): RevisionAnswer {
-    if (!this.revisionRow(id)) throw new HubError("not_found", `no Revision ${id}`);
+    const rev = this.revisionRow(id);
+    if (!rev) throw new HubError("not_found", `no Revision ${id}`);
     if (!isRevisionSendInput(input)) {
       throw new HubError("invalid_answer", "malformed send request", { errors: validationIssues(isRevisionSendInput.errors) });
     }
+    const errors = validateSendAgainstDoc(JSON.parse(rev.document), input);
+    if (errors.length) throw new HubError("invalid_answer", "the Send does not match this Revision", { errors });
     const row = this.pendingRow(id);
-    const overall = { verdict: input.overall.verdict, note: input.overall.note?.trim() ? input.overall.note : null };
-    return this.humanEnd(row, "answered", input.note ? { note: input.note } : {}, undefined, true, overall) as RevisionAnswer;
+    return this.humanEnd(row, "answered", input.note ? { note: input.note } : {}, undefined, true, input) as RevisionAnswer;
   }
 
   dismiss(id: string, input: unknown): AnyAnswer {
@@ -1429,13 +1727,14 @@ export class Engine {
     extras: Partial<Answer>,
     human?: Record<string, { value: QuestionValue; note?: string; suggested_by?: string }>,
     clearDraft = false,
-    overall?: { verdict: Verdict; note: string | null },
+    /** The Human's Send on a Revision: overall Verdict, page × state Verdicts, Pick, Rubric scores. */
+    design?: RevisionSendInput,
     /** Close (design-review spec): the pending Revision's Design Review ends `closed`, not `open`. */
     closing = false,
   ): AnyAnswer {
     const event = this.db.transaction(() => {
       if (clearDraft) this.db.query("UPDATE rounds SET draft = NULL WHERE id = ?").run(row.id);
-      return this.end(row, outcome, extras, human, overall, closing);
+      return this.end(row, outcome, extras, human, design, closing);
     })();
     this.emit([event]);
     this.schedule();
@@ -1448,8 +1747,7 @@ export class Engine {
     outcome: Outcome,
     extras: Partial<Answer>,
     human?: Record<string, { value: QuestionValue; note?: string; suggested_by?: string }>,
-    /** A Revision's overall Verdict, when the Human sends one. */
-    overall?: { verdict: Verdict; note: string | null },
+    design?: RevisionSendInput,
     closing = false,
   ): Extract<HubEvent, { type: "round.ended" }> {
     this.killRunning(row.id); // a run never outlives the Round (delegation spec)
@@ -1457,7 +1755,7 @@ export class Engine {
     const decided_at = this.now();
     const rev = this.revisionRow(row.id);
     const answer: AnyAnswer = rev
-      ? this.endRevision(rev, outcome, extras, decided_at, overall, closing)
+      ? this.endRevision(rev, outcome, extras, decided_at, design, closing)
       : {
           schema: "hermes.answer/v1",
           round_id: row.id,
@@ -1477,44 +1775,61 @@ export class Engine {
 
   /**
    * A Revision's `hermes.answer/v2` and the Design Review's new status (design-review spec: Outcomes
-   * per Revision). `design` is filled only when the Human sent.
+   * per Revision). `design` is filled only when the Human sent: per-scope Verdicts carry forward or
+   * reset on `changed`, Carry and the Human's Comment Drafts apply, and Pick/scores pass through.
    */
   private endRevision(
     rev: RevisionRow,
     outcome: Outcome,
     extras: Partial<Answer>,
     decided_at: string,
-    overall?: { verdict: Verdict; note: string | null },
+    design?: RevisionSendInput,
     closing = false,
   ): RevisionAnswer {
     if (outcome === "expired") throw new Error("a Revision only waits; it never expires");
-    const verdict = overall?.verdict ?? null;
-    const status = outcome === "answered"
-      ? (verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "open")
-      : closing
-        ? "closed"
-        : extras.superseded_by
-          ? "in_review"
-          : "open";
-    this.db.query("UPDATE design_reviews SET status = ?, updated_at = ? WHERE id = ?").run(status, decided_at, rev.design_review_id);
-    if (verdict === "approve") this.db.query("UPDATE revisions SET got_approve = 1 WHERE round_id = ?").run(rev.round_id);
+    const verdict = design?.overall.verdict ?? null;
     const doc: RevisionDoc = JSON.parse(rev.document);
-    let design: DesignFeedback | null = null;
+    let got_approve = verdict === "approve";
+    let designFeedback: DesignFeedback | null = null;
     if (outcome === "answered") {
-      design = {
+      const changedSet = new Set((doc.changed ?? []).map((c) => `${c.page}/${c.state}`));
+      const drafted = new Map((design!.scopes ?? []).map((s) => [`${s.page}/${s.state}`, s]));
+      const scopes: ScopeFeedback[] = revisionScopes(doc).map((scope) => {
+        const key = `${scope.page}/${scope.state}`;
+        const existing = this.scopeRow(rev.design_review_id, scope.page, scope.state);
+        let v: Verdict = existing?.verdict ?? null;
+        let verdict_revision = existing?.verdict_revision ?? null;
+        if (changedSet.has(key)) {
+          v = null;
+          verdict_revision = null;
+        }
+        const draft = drafted.get(key);
+        if (draft?.verdict !== undefined) {
+          v = draft.verdict;
+          verdict_revision = v === null ? null : rev.n;
+          if (v === "approve") got_approve = true;
+        }
+        this.upsertScope(rev.design_review_id, scope.page, scope.state, v, verdict_revision);
+        return { page: scope.page, state: scope.state, verdict: v, verdict_revision, changed: changedSet.has(key), scores: draft?.scores ?? [] };
+      });
+      this.applyCommentsOnSend(rev.design_review_id, rev.n, doc);
+      designFeedback = {
         design_review_id: rev.design_review_id,
         revision: rev.n,
-        status: status as DesignFeedback["status"],
+        status: "open", // set below, once the Design Review's status itself is known
         ...(doc.source_ref !== undefined ? { source_ref: doc.source_ref } : {}),
-        overall: { verdict, note: overall?.note ?? null },
-        pick: null,
-        variant_scores: [],
-        // R1/R2: pages are not supported yet (DEFAULT_SCOPES); page × state Verdicts come with R4.
-        scopes: DEFAULT_SCOPES.map((s) => ({ ...s, verdict: null, verdict_revision: null, changed: changedScope(doc, s), scores: [] })),
-        comments: [],
+        overall: { verdict, note: design!.overall.note?.trim() ? design!.overall.note : null },
+        pick: design!.pick ?? null,
+        variant_scores: design!.variant_scores ?? [],
+        scopes,
+        comments: this.answerComments(rev.design_review_id, rev.n),
         warnings: JSON.parse(rev.warnings),
       };
     }
+    const status = outcome === "answered" ? (verdict === "approve" ? "approved" : verdict === "reject" ? "rejected" : "open") : closing ? "closed" : extras.superseded_by ? "in_review" : "open";
+    this.db.query("UPDATE design_reviews SET status = ?, updated_at = ? WHERE id = ?").run(status, decided_at, rev.design_review_id);
+    if (got_approve) this.db.query("UPDATE revisions SET got_approve = 1 WHERE round_id = ?").run(rev.round_id);
+    if (designFeedback) designFeedback.status = status as DesignFeedback["status"];
     const { message, note, cancelled_by, superseded_by } = extras;
     return {
       schema: "hermes.answer/v2",
@@ -1525,7 +1840,7 @@ export class Engine {
       ...(cancelled_by !== undefined ? { cancelled_by } : {}),
       ...(superseded_by !== undefined ? { superseded_by } : {}),
       decided_at,
-      design,
+      design: designFeedback,
     };
   }
 
@@ -1569,20 +1884,31 @@ export class Engine {
   private revisionView(roundId: string): RevisionView | null {
     const rev = this.revisionRow(roundId);
     if (!rev) return null;
-    const dr = this.db.query<{ title: string; status: RevisionView["status"] }, [string]>("SELECT title, status FROM design_reviews WHERE id = ?").get(rev.design_review_id)!;
-    // R1/R2: pages are left out, so the Revision opens on index.html (bundles) or its one file (everything else).
-    const entry = this.db
-      .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
-      .get(roundId);
-    const serving = entry && this.revisionFile(rev.token, entry.path);
+    const dr = this.db.query<{ title: string; status: RevisionView["status"]; comment_drafts: string }, [string]>("SELECT title, status, comment_drafts FROM design_reviews WHERE id = ?").get(rev.design_review_id)!;
+    const doc: RevisionDoc = JSON.parse(rev.document);
+    const target = firstTarget(doc);
+    let frame: string | null = null;
+    if (target !== undefined) {
+      // pages[] declared: the viewer opens on the first page × state's render.
+      const path = targetPath(target);
+      const suffix = target.slice(path.length);
+      if (this.revisionFile(rev.token, path)) frame = `/r/${rev.token}/${path.split("/").map(encodeURIComponent).join("/")}${suffix}`;
+    } else {
+      // pages[] left out: the one stored file, or a bundle's index.html.
+      const entry = this.db
+        .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
+        .get(roundId);
+      if (entry && this.revisionFile(rev.token, entry.path)) frame = `/r/${rev.token}/${encodeURIComponent(entry.path)}`;
+    }
     return {
       design_review_id: rev.design_review_id,
       n: rev.n,
       title: dr.title,
       status: dr.status,
       source_kind: rev.source_kind,
-      frame: serving ? `/r/${rev.token}/${encodeURIComponent(entry.path)}` : null,
+      frame,
       warnings: JSON.parse(rev.warnings),
+      comment_drafts: JSON.parse(dr.comment_drafts),
     };
   }
 
@@ -1607,11 +1933,6 @@ export class Engine {
 
 function parseDraft(text: string | null): Draft | null {
   return text ? JSON.parse(text) : null;
-}
-
-/** Whether this Revision's `changed` listed `scope` (design-review spec: Verdicts, carried forward). */
-function changedScope(doc: RevisionDoc, scope: { page: string; state: string }): boolean {
-  return (doc.changed as { page: string; state: string }[] | undefined)?.some((c) => c.page === scope.page && c.state === scope.state) ?? false;
 }
 
 function gitBranch(git: string | null): string | null {

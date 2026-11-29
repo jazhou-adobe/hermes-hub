@@ -100,19 +100,80 @@ export const isSendInput = ajv.compile<SendInput>({
   required: ["questions"],
   properties: { note: noteSchema, questions: questionInputs },
 });
-
 /** The Human's unsent work on a Round, saved as they type. `design` is a Revision's Round Draft. */
 export interface Draft {
   questions?: Record<string, { value?: unknown; note?: string }>;
   note?: string;
   message?: string;
-  design?: { overall?: { verdict?: "approve" | "reject" | null; note?: string } };
+  design?: DesignDraftValue;
 }
 
 const verdictSchema = { enum: ["approve", "reject", null] };
 const overallInput = {
   type: "object",
   properties: { verdict: verdictSchema, note: noteSchema },
+  additionalProperties: false,
+};
+const scoreEntrySchema = {
+  type: "object",
+  required: ["criterion", "value"],
+  properties: { criterion: { type: "string" }, value: { type: "integer" }, note: noteSchema },
+  additionalProperties: false,
+};
+/** A Verdict and/or Rubric scores drafted for one page × state (design-review spec: Verdicts, Rubric). */
+const scopeDraftSchema = {
+  type: "object",
+  required: ["page", "state"],
+  properties: {
+    page: { type: "string" },
+    state: { type: "string" },
+    verdict: verdictSchema,
+    scores: { type: "array", items: scoreEntrySchema },
+  },
+  additionalProperties: false,
+};
+const pickSchema = {
+  oneOf: [
+    { type: "null" },
+    { type: "object", required: ["variant"], properties: { variant: { type: "string" } }, additionalProperties: false },
+    { type: "object", required: ["mix", "note"], properties: { mix: { type: "array", items: { type: "string" }, minItems: 2 }, note: { ...noteSchema, minLength: 1 } }, additionalProperties: false },
+  ],
+};
+const variantScoreSchema = {
+  type: "object",
+  required: ["variant", "criterion", "value"],
+  properties: { variant: { type: "string" }, criterion: { type: "string" }, value: { type: "integer" }, note: noteSchema },
+  additionalProperties: false,
+};
+
+export interface ScopeDraft {
+  page: string;
+  state: string;
+  verdict?: "approve" | "reject" | null;
+  scores?: { criterion: string; value: number; note?: string }[];
+}
+export type PickDraft = { variant: string } | { mix: string[]; note: string } | null;
+export interface VariantScoreDraft {
+  variant: string;
+  criterion: string;
+  value: number;
+  note?: string;
+}
+/** What a Revision's Round Draft, and a Send, carry (design-review spec: Verdicts, Pick, Rubric). */
+export interface DesignDraftValue {
+  overall?: { verdict?: "approve" | "reject" | null; note?: string };
+  scopes?: ScopeDraft[];
+  pick?: PickDraft;
+  variant_scores?: VariantScoreDraft[];
+}
+const designDraftSchema = {
+  type: "object",
+  properties: {
+    overall: overallInput,
+    scopes: { type: "array", items: scopeDraftSchema },
+    pick: pickSchema,
+    variant_scores: { type: "array", items: variantScoreSchema },
+  },
   additionalProperties: false,
 };
 
@@ -122,13 +183,13 @@ export const isDraft = ajv.compile<Draft>({
     questions: questionInputs,
     note: noteSchema,
     message: noteSchema,
-    design: { type: "object", properties: { overall: overallInput }, additionalProperties: false },
+    design: designDraftSchema,
   },
   additionalProperties: false,
 });
 
 /** What the Command Center posts when the Human sends a Revision (design-review spec: Verdicts). */
-export interface RevisionSendInput {
+export interface RevisionSendInput extends DesignDraftValue {
   overall: { verdict: "approve" | "reject" | null; note?: string };
   note?: string;
 }
@@ -136,10 +197,58 @@ export interface RevisionSendInput {
 export const isRevisionSendInput = ajv.compile<RevisionSendInput>({
   type: "object",
   required: ["overall"],
-  properties: { overall: { ...overallInput, required: ["verdict"] }, note: noteSchema },
+  properties: {
+    overall: { ...overallInput, required: ["verdict"] },
+    scopes: designDraftSchema.properties.scopes,
+    pick: designDraftSchema.properties.pick,
+    variant_scores: designDraftSchema.properties.variant_scores,
+    note: noteSchema,
+  },
   additionalProperties: false,
 });
 
+/** The Human's unsent new Comments, Reopens and Withdrawals, on the Design Review (design-review spec: Drafts). */
+export interface CommentDraftsDoc {
+  new: { page: string; state: string; variant?: string | null; text: string; viewport: 1440 | 834 | 390; theme: "light" | "dark" }[];
+  resolve: string[];
+  reopen: { comment: string; reason: string }[];
+  withdraw: string[];
+}
+
+export const isCommentDrafts = ajv.compile<CommentDraftsDoc>({
+  type: "object",
+  required: ["new", "resolve", "reopen", "withdraw"],
+  properties: {
+    new: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["page", "state", "text", "viewport", "theme"],
+        properties: {
+          page: { type: "string" },
+          state: { type: "string" },
+          variant: { type: ["string", "null"] },
+          text: { type: "string", minLength: 1 },
+          viewport: { enum: [1440, 834, 390] },
+          theme: { enum: ["light", "dark"] },
+        },
+        additionalProperties: false,
+      },
+    },
+    resolve: { type: "array", items: { type: "string" } },
+    reopen: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["comment", "reason"],
+        properties: { comment: { type: "string" }, reason: { type: "string", minLength: 1 } },
+        additionalProperties: false,
+      },
+    },
+    withdraw: { type: "array", items: { type: "string" } },
+  },
+  additionalProperties: false,
+});
 export interface DismissInput {
   note?: string;
 }

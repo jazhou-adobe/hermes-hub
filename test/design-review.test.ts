@@ -178,7 +178,7 @@ describe("what POST /v1/revisions refuses", () => {
     expect(hub.schemas).toEqual(["hermes.round/v1", "hermes.round/v2"]);
   });
 
-  test("sources that are missing, not HTML, remote, relative, or not supported yet", async () => {
+  test("sources that are missing, not HTML, remote, relative, or an empty folder", async () => {
     const { url, dir, token } = await up();
     const code = async (source: unknown, extra: Record<string, unknown> = {}) => {
       const res = await submitRevision(url, token, { schema: "hermes.round/v2", source, review_title: "T", ...extra });
@@ -193,10 +193,6 @@ describe("what POST /v1/revisions refuses", () => {
     mkdirSync(join(dir, "bundle"));
     const folder = await code({ path: join(dir, "bundle") });
     expect(folder).toMatchObject({ code: "invalid_round", errors: [{ pointer: "/source/path", message: "the folder has no files" }] });
-
-    // Fields later build slices implement are refused by name, never silently ignored.
-    const later = await code({ path: page(dir) }, { pages: [{ id: "home", states: [{ id: "default", target: "pricing.html" }] }] });
-    expect(later).toMatchObject({ code: "invalid_round", errors: [{ pointer: "/pages", message: "not supported yet" }] });
 
     // Nothing was stored by a refused submit.
     expect((await (await fetch(`${url}/cc/rounds`)).json()).rounds).toEqual([]);

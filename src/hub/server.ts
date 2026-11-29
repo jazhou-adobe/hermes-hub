@@ -378,6 +378,12 @@ export async function startServer(
           return Response.json({ ok: true });
         }),
       },
+      "/cc/design-reviews/:id/comment-drafts": {
+        PUT: handle<"/cc/design-reviews/:id/comment-drafts">(async (req) => {
+          engine.saveCommentDrafts(req.params.id, await jsonBody(req, "invalid_answer"));
+          return Response.json({ ok: true });
+        }),
+      },
       "/cc/rounds/:id/send": {
         POST: handle<"/cc/rounds/:id/send">(async (req) => {
           const input = await jsonBody(req, "invalid_answer");

@@ -63,10 +63,6 @@ function notYet(what: string): HubError {
   });
 }
 
-function noPages(message: string): HubError {
-  return new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: [{ pointer: "/pages", message }] });
-}
-
 /** A file found while walking a folder, not yet read (revision-contents spec §1–2). */
 interface WalkedFile {
   /** Relative to the folder, `/`-separated, NFC. */
@@ -185,12 +181,6 @@ export function ingest(source: { path: string } | { url: string }, limits: HubLi
     throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: [{ pointer: "/source/path", message: "the folder has no files" }] });
   }
   const hasHtml = walked.some((f) => HTML.has(extname(f.relPath).toLowerCase()));
-  if (hasHtml && !walked.some((f) => f.relPath === "index.html")) {
-    throw noPages("a bundle without index.html needs pages[] (not supported yet)");
-  }
-  if (!hasHtml && walked.length > 1) {
-    throw noPages("more than one screenshot needs pages[] (not supported yet)");
-  }
   const warnings = rootRelativeWarning(walked);
   const files: StoredFile[] = [];
   let total_bytes = 0;

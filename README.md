@@ -55,7 +55,7 @@ hermes-hub inbox --format json
 hermes-hub watch                                                      # one ANSWER line per ended Round, live
 ```
 
-Ask the Human to review an HTML design (a **Design Review**; [spec](docs/specs/design-review.md)). The Hub copies the file, shows it in a sandboxed frame on a Feed card, and the Human sends an overall verdict; the Answer is one `hermes.answer/v2` line:
+Ask the Human to review an HTML design — one file, a bundle folder with multiple pages and variants, screenshots, or a single image (a **Design Review**; [spec](docs/specs/design-review.md)). The Hub copies it, shows it in a sandboxed frame on a Feed card, and the Human sends page × state Verdicts, a Pick, Rubric scores and Comments as well as an overall verdict; the Answer is one `hermes.answer/v2` line:
 
 ```bash
 hermes-hub review submit design/pricing.html --title "Pricing page" --out answer.json
@@ -63,11 +63,12 @@ hermes-hub review submit design/pricing.html --title "Pricing page" --out answer
 
 hermes-hub review submit design/pricing.html --review dr_… --manifest '{"changed":[]}'   # Revision 2, reopening the Design Review
 hermes-hub review submit design/pricing.html --supersedes r_…                             # replace your own pending Revision; keeps its number
-hermes-hub review show dr_…    # REVIEW {...}: status, latest_revision, the pending Revision if any
+hermes-hub review submit design/dist --manifest manifest.json   # a bundle folder: pages, variants, a rubric; manifest.json carries them
+hermes-hub review show dr_…    # REVIEW {...}: status, latest_revision, open Comments, the pending Revision if any
 hermes-hub review close dr_…   # ends it without a Verdict; a no-op once Approved, Rejected or Closed
 ```
 
-So far this takes one self-contained `.html` file per Design Review (build slices R1, R2); bundles, screenshots, dev servers, comments and the full viewer land with the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2), and fields they need are refused as "not supported yet" until then.
+So far this covers the data model end to end — bundles, screenshots, pages, variants, Comments, Carry, Verdicts, Pick and Rubric scores (build slices R1–R4) — through the CLI, HTTP and the Command Center's APIs; the full viewer (the Board, the Rail, the Human writing Comments in the UI) and MCP tools land with the rest of the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2).
 
 The Command Center lives at the Hub's URL: the Feed (`/`), Round detail (`/rounds/<id>`), the answered log (`/log`), Agents with Lanes (`/agents`) and Settings (`/settings`). Press `?` there for the key map.
 
