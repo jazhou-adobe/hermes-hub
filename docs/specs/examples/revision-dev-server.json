@@ -1,0 +1,26 @@
+{
+  "schema": "hermes.round/v2",
+  "design_review_id": "dr_01jd4p7q3x",
+  "source": { "url": "http://localhost:3310/" },
+  "context": "Rev 3. Plan error has a way out now; paused moved End session behind a hold. History is merged into Plan.",
+  "pages": [
+    { "id": "today", "states": [
+      { "id": "default", "target": "today" },
+      { "id": "empty", "target": "today?fixture=empty" }
+    ] },
+    { "id": "session", "states": [
+      { "id": "running", "target": "session/demo" },
+      { "id": "paused", "target": "session/demo?paused=1" }
+    ] },
+    { "id": "plan", "states": [
+      { "id": "week", "target": "plan#week" },
+      { "id": "error", "target": "plan?fixture=error" }
+    ] }
+  ],
+  "changed": [ { "page": "plan", "state": "error" }, { "page": "session", "state": "paused" } ],
+  "carry": [
+    { "comment": "c5", "disposition": "resolved", "note": "The error now offers Retry and Back to today." },
+    { "comment": "c4", "disposition": "reply", "note": "Plans start on any day. Start the week on Monday and mark day 1, or start on day 1?" }
+  ],
+  "source_ref": "a1b2c3d+dirty"
+}

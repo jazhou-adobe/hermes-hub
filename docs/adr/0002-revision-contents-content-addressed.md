@@ -16,5 +16,5 @@ Decided in [How do Revision contents reach the Hub and get stored, capped and pr
 ## Consequences
 
 - **Backups change format.** `hermes-hub backup` and `restore` handle a folder, not a single `.db` file. Backups to another volume copy the files instead of linking them.
-- **Files can't be edited in place.** A file's name is its hash, so the Hub never modifies one. It injects the overlay at serve time.
+- **Files can't be edited in place.** A file's name is its hash, so the Hub never modifies one. It injects the Storage shim into HTML at serve time ([ADR 0005](0005-design-theme-and-frame-injection.md)).
 - **Pruning (`[retention] contents_days`, 14 days by default) deletes files only, never manifests or feedback.** It spares the latest Revision of every Design Review and any Revision with an Approve verdict.

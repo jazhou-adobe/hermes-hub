@@ -1,0 +1,6 @@
+{
+  "schema": "hermes.round/v2",
+  "review_title": "Billing settings sheet",
+  "source": { "path": "/Users/jazhou/Git/billing-ui/design/settings.html" },
+  "context": "First pass at the **billing settings** sheet: plan, payment method, tax ID."
+}

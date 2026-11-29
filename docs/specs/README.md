@@ -18,6 +18,18 @@ These are the confirmed specs for Hermes Hub Phase 1. Each was decided with the 
 | [hub-operations.md](hub-operations.md) | Run from a clone, the data folder (`HERMES_HUB_HOME` or the launch folder), `config.toml`, migrations, backups, logs, notifications | [#19](https://github.com/jazhou-adobe/hermes-hub/issues/19) |
 | [macos-app.md](macos-app.md) | `Hermes Hub.app`: a WKWebView window around the Command Center, a configurable Hub URL, no Hub management | none (decided in chat, 2026-11-27) |
 
+## Design Reviews
+
+Confirmed on 2026-11-29 on the [Design Reviews map](https://github.com/jazhou-adobe/hermes-hub/issues/46). The decisions behind them are recorded in [ADRs 0001–0005](../adr/).
+
+| Spec | Covers | Tickets |
+|---|---|---|
+| [design-review.md](design-review.md) (+ [`round.v2.schema.json`](round.v2.schema.json), [`answer.v2.schema.json`](answer.v2.schema.json), `examples/revision*.json`, `examples/answer-v2*.json`) | Design Review and Revision model, status, Comments, Carry, Verdicts, Pick, Rubric, Drafts, the `hermes.answer/v2` design value, and the door (`review submit/show/close`, `/v1/revisions`, `hermes_review*`) | [#50](https://github.com/jazhou-adobe/hermes-hub/issues/50), [#52](https://github.com/jazhou-adobe/hermes-hub/issues/52), [#53](https://github.com/jazhou-adobe/hermes-hub/issues/53) |
+| [revision-contents.md](revision-contents.md) | Ingest, caps, the content-addressed store, `/r/<token>/` sandbox serving, the Storage shim, the preview proxy, pruning, backups | [#47](https://github.com/jazhou-adobe/hermes-hub/issues/47), [#49](https://github.com/jazhou-adobe/hermes-hub/issues/49), [#51](https://github.com/jazhou-adobe/hermes-hub/issues/51) |
+| [design-review-viewer.md](design-review-viewer.md) | `/reviews/<dr_id>`: Rail, Board, viewports, theme, variants, threads, verdicts, scores, Feed card and shelf, keys | [#54](https://github.com/jazhou-adobe/hermes-hub/issues/54) |
+
+Element-anchored pins are not in v1; see the map's Out of scope. The throwaway viewer prototype is on branch [`prototype/design-review-viewer`](https://github.com/jazhou-adobe/hermes-hub/tree/prototype/design-review-viewer/prototype/design-review-viewer).
+
 **Where the specs disagree, the later ticket wins.** Each spec's "Changes to other specs" section records what it amended. The table is in decision order.
 
 **Primary sources:**

@@ -1,0 +1,35 @@
+{
+  "schema": "hermes.round/v2",
+  "design_review_id": "dr_01jd3k8w2m",
+  "source": { "path": "/Users/jazhou/Git/acme-site/design/pricing-dist" },
+  "context": "Rev 2. Pricing has an annual toggle, and the Pro CTA is the primary button in both directions. The home hero is shorter.",
+  "variants": [
+    { "id": "A", "label": "Field Notebook" },
+    { "id": "B", "label": "Topographic Survey" }
+  ],
+  "pages": [
+    { "id": "home", "label": "Home", "states": [
+      { "id": "default", "targets": { "A": "notebook/index.html", "B": "topo/index.html" } }
+    ] },
+    { "id": "pricing", "label": "Pricing", "states": [
+      { "id": "monthly", "targets": { "A": "notebook/pricing.html", "B": "topo/pricing.html" } },
+      { "id": "annual", "label": "Annual billing", "targets": { "A": "notebook/pricing.html?billing=annual", "B": "topo/pricing.html?billing=annual" } }
+    ] }
+  ],
+  "changed": [ { "page": "home", "state": "default" }, { "page": "pricing", "state": "monthly" }, { "page": "pricing", "state": "annual" } ],
+  "carry": [
+    { "comment": "c1", "disposition": "resolved", "note": "The Pro CTA is the primary button in both variants." },
+    { "comment": "c2", "disposition": "declined", "note": "Kept the serif headings: they are the brand type." },
+    { "comment": "c3", "disposition": "reply", "note": "Annual price per month, or per year with the saving?" },
+    { "comment": "c4", "disposition": "resolved", "note": "Cut the hero image to 60vh." }
+  ],
+  "rubric": {
+    "scale": { "min": 1, "max": 5, "labels": { "1": "Poor", "3": "OK", "5": "Great" } },
+    "criteria": [
+      { "id": "hierarchy", "label": "Clear hierarchy", "detail": "The eye lands on the price, then the CTA." },
+      { "id": "legibility", "label": "Legible at 390" }
+    ]
+  },
+  "source_ref": "a1b2c3d",
+  "recommended": "B"
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "hermes.answer/v2",
+  "round_id": "r_m5fp2p8nqj3f",
+  "outcome": "cancelled",
+  "cancelled_by": "agent",
+  "superseded_by": "r_m9d16embergw",
+  "decided_at": "2026-11-29T15:21:00Z",
+  "design": null
+}

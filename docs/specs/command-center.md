@@ -2,6 +2,8 @@
 
 Status: **confirmed by the Human on 2026-11-20**, ticket [How should the Command Center flow work? Rough clickable prototype](https://github.com/jazhou-adobe/hermes-hub/issues/12).
 
+**Amended by the Human on 2026-11-29** for Design Reviews ([#54](https://github.com/jazhou-adobe/hermes-hub/issues/54), fog defaults in [#55](https://github.com/jazhou-adobe/hermes-hub/issues/55)): the Revision card, Feed rules, the Feed shelf, notifications, Standby counts, the Design Reviews page and keys. The viewer itself is [design-review-viewer.md](design-review-viewer.md).
+
 - **Evidence:** the throwaway prototype on branch [`prototype/command-center`](https://github.com/jazhou-adobe/hermes-hub/tree/prototype/command-center/prototype/command-center). It has five variants; the Human chose **feed**.
 - **Visual source:** the Flight Director 2169 design in [`jazhou-adobe/apollo-tokens`, `brands/hermes/design`](https://github.com/jazhou-adobe/apollo-tokens/tree/0b316ce29a5f18e14ddae1cfc4b2639a466ca9a1/brands/hermes/design) @ `0b316ce`, which includes the Command Center additions from the [additions brief](https://github.com/jazhou-adobe/apollo-tokens/blob/0b316ce29a5f18e14ddae1cfc4b2639a466ca9a1/brands/hermes/design/briefs/command-center-additions.md) (status: [command-center-additions-status.md](https://github.com/jazhou-adobe/apollo-tokens/blob/0b316ce29a5f18e14ddae1cfc4b2639a466ca9a1/brands/hermes/design/briefs/command-center-additions-status.md)). The gaps the build found and contributed are listed in [`web/preview/GAPS.md`](../../web/preview/GAPS.md).
 - **Builds on:** every other spec in [`docs/specs/`](README.md).
@@ -15,6 +17,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 |---|---|
 | **Triage (Feed)** | Every Pending Round, fully expanded and answerable in place. This is the home page. |
 | **Round detail** `/rounds/<id>` | One Round at its own URL, opened from a notification, the log or a terminal link. |
+| **Design Reviews** `/reviews` | Every Design Review (status, latest Revision, N of M approved, open Comments, Drafts); a row opens the viewer at `/reviews/<dr_id>` ([viewer spec](design-review-viewer.md)). |
 | **Answered log** | Ended Rounds: Outcome, who set each value, `suggested_by`, Delivered or "Not picked up", "Replaced by". |
 | **Agents** | The session roster (callsign, Live/Idle/Gone, pending count, Detection, resume handle, Forget), plus a **Lanes** view: one lane per Agent session with its Pending Rounds. |
 | **Settings** | **Live:** notifications, quiet hours, sound, appearance, single-key shortcuts. **Read-only, from `config.toml`:** port, limits, Advisors, Auto-ask rules ([operations](hub-operations.md)). Storage size. There is no sign-in, no tokens and no exposure (security spec). |
@@ -38,7 +41,22 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 - **Empty, loading, reconnecting and offline** states follow the design's system blueprints.
 - **Standby:** with no Pending Round, the Feed shows a tracking scope with the session's live and idle Agents in orbit, how long the Feed has been quiet, the Agent count, and rotating loop chatter. An empty Feed shows it as a full-viewport cinematic backdrop behind the shell (photographed Earth and Milky Way, title card, letterbox with the image credit, opening sequence); above Rounds that ended in place it sits compact. Reduced motion stills it.
 - **Feed counts** ("N Rounds in the Feed · arrival order") sit in the app bar beside Pending while the Feed is open.
-- **The side nav** hides and shows from the app-bar toggle or `[`. The choice is kept per browser. Hidden, the page takes the full width.
+- **Feed counts** count a pending Revision as one Round.
+- **The side nav** hides and shows from the app-bar toggle or `[`. The choice is kept per browser. Hidden, the page takes the full width. It gains a **Design Reviews** entry, under Triage.
+
+## Revisions in the Feed
+
+- **Same rules as Rounds:** a pending Revision takes its place in **arrival order**, and a Superseding Revision takes its predecessor's position.
+- **The compact card** replaces the fully expanded Round:
+  - the head reads "Pending · Design Review", the callsign and the title `<review title> · Rev n`, with the Revision's `context`;
+  - the source (path or URL), "N of M approved", open Comments, "changed since Rev n−1", the Draft count, and page × state chips with their Verdicts (each opens the viewer on that page × state);
+  - **Open viewer**, and the **full action bar**: Send, Dismiss, Redirect and **Close review**, all on the same Draft as the viewer. There is no Ask advisor on a Revision;
+  - the root-relative-URL banner when `design.warnings[]` has `root_relative_urls`;
+  - no render: the Hub makes no thumbnails in v1.
+- **The index entry** shows the callsign and title, with no Lock timer and no Lock soon: a Revision only waits.
+- **The Feed shelf** sits under the Feed and lists Design Reviews with unsent Drafts and no Pending Revision ("go out with the next Revision's Send"). Shelf entries are not Rounds: no index entry, no timer, no Send, and they never notify.
+- **Standby** counts pending Revisions as Pending Rounds; a Feed holding only shelf entries still shows Standby.
+- A Revision that ends in place (superseded, cancelled) follows the rules above, with "Not sent" for its Verdicts, Pick and scores.
 
 ## Answering a Round
 
@@ -71,6 +89,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 | `e` | Redirect |
 | `v` | Ask advisor |
 | `[` | Show / hide the side nav |
+| `b` / `c` / `t` / `f` | In the Design Review viewer: Board, comment, theme, full screen ([viewer keys](design-review-viewer.md#keys)); there `j`/`k`, `a`/`r` and `v` act on page × states and the viewport |
 | `?` | Key map |
 
 - **The current Question** is the focused Question. Otherwise it is the first open, unanswered Question of the Round in view.
@@ -82,6 +101,9 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 | Event | Notifies |
 |---|---|
 | A new Round arrives | Yes: callsign, title |
+| A new Revision arrives | Yes: "<callsign> · <review title> · Rev n", like a new Round |
+| A Revision's Lock | Never: a Revision has no Lock |
+| Drafts on an Open Design Review | No |
 | A Round's next Lock is 15 s away | Yes: callsign, the Question, and what the policy will do |
 | An Advisor Suggestion is ready | Yes: callsign, Advisor |
 | Agent gone, Round ended by a policy | No: shown in the Feed and the log only |

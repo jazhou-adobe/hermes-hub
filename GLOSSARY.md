@@ -121,7 +121,7 @@ The Human's judgment of HTML designs (approve or reject, pick a variant, comment
 _Avoid_: review (alone), proof, board, mockup
 
 **Revision**:
-One submitted version of a Design Review's content, sent through its own door as a Revision document; a Design Review has at most one Pending Revision, and the Human sends feedback and verdicts on each Revision once.
+One numbered, submitted version of a Design Review's content, sent through its own door as a Revision document; a Design Review has at most one Pending Revision, a Supersede replaces it under the same number, and the Human sends feedback and verdicts on each Revision once.
 _Avoid_: version, iteration, draft
 
 **Revision document**:
@@ -149,7 +149,7 @@ Deleting a superseded Revision's Contents after the retention window while keepi
 _Avoid_: purge, delete
 
 **Comment**:
-The Human's remark on one page × state of a Design Review (optionally one variant), kept with its history across Revisions until the Agent resolves or declines it or the Human withdraws it.
+The Human's remark on one page × state of a Design Review (optionally one variant), kept with its history across Revisions; it is open until the Agent resolves or declines it or the Human resolves or withdraws it, and the Human can reopen it.
 _Avoid_: pin, annotation, note
 
 **Verdict**:

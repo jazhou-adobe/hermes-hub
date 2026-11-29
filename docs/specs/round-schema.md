@@ -2,6 +2,8 @@
 
 Status: **confirmed by the Human on 2026-11-20**, ticket [What is the Round and Answer schema?](https://github.com/jazhou-adobe/hermes-hub/issues/6). Terms follow `GLOSSARY.md`.
 
+**Amended by the Human on 2026-11-29** ([#53](https://github.com/jazhou-adobe/hermes-hub/issues/53), [ADR 0004](../adr/0004-design-review-door-round-v2.md)): Design Review Revisions travel as `hermes.round/v2` and `hermes.answer/v2` ([below](#v2-revisions-and-their-answers)). Plain Rounds stay v1, and `kind: design` is not a v1 Question kind.
+
 Machine-readable: [`round.schema.json`](round.schema.json) (JSON Schema 2020-12). Examples: [`examples/`](examples/). All three examples validate, and the schema rejects an Answer with outcome `redirected` but no `message`, and a `cancel` policy with no `after_seconds`.
 
 ## Principles
@@ -10,7 +12,7 @@ Machine-readable: [`round.schema.json`](round.schema.json) (JSON Schema 2020-12)
 - **Ids, not labels.** Options and Questions have stable Agent-chosen ids (`^[a-z0-9][a-z0-9_-]{0,63}$`, unique within the Round). Answers return ids, so labels can be reworded.
 - **No HTML.** `prompt`, `title` and labels are plain text. `context`, `detail` and markdown attachments are CommonMark with raw HTML stripped.
 - **The recommendation is a marker, never a preselection.** The Command Center shows it; the Human chooses.
-- **Versioned.** `schema: "hermes.round/v1"` / `"hermes.answer/v1"`. Additive changes stay v1, and unknown fields are ignored. The Hub rejects an unknown major version with a clear error. The Hub Skill pins the version.
+- **Versioned.** `schema: "hermes.round/v1"` / `"hermes.answer/v1"`. Additive changes stay v1, and unknown fields are ignored. The Hub rejects an unknown major version with a clear error. The Hub Skill pins the version. `hermes.round/v2` is not "the next Round format": it means a Revision, and later additive changes to plain Rounds stay v1.
 
 ## Round (Agent → Hub)
 
@@ -83,9 +85,20 @@ Allowed on the Round and on each Question. Always **inline**. Caps: **256 KiB pe
 
 Edit-then-approve is a Question-level value (`edited: true`), not a Round outcome.
 
+## v2: Revisions and their Answers
+
+Specified in [design-review.md](design-review.md), with [`round.v2.schema.json`](round.v2.schema.json), [`answer.v2.schema.json`](answer.v2.schema.json) and the `examples/revision*.json` and `examples/answer-v2*.json` documents.
+
+- **`hermes.round/v2` is a Revision document:** `{schema, design_review_id?, review_title?, source, context?, variants?, pages?, changed?, carry?, rubric?, source_ref?, recommended?, supersedes?}`. It has no `title`, `questions`, `policy` or `idempotency_key`. The Hub stores it as a Round holding one internal `design` Question and titles it `<review title> · Rev <n>`.
+- **`hermes.answer/v2`:** `{schema, round_id, outcome, message?, note?, decided_at, cancelled_by?, superseded_by?, design}`. `design` is `null` unless `outcome` is `answered`; there is no `questions` map and no `set_by`. `expired` never occurs.
+- **`kind: design` in a v1 Round** fails `invalid_round` at the Question's pointer: `round.schema.json` admits only `single`, `multi`, `text` and `approve`, so the v1 schema is unchanged.
+- **`GET /v1/hub`** lists `schemas: ["hermes.round/v1", "hermes.round/v2"]`. A Hub without v2 answers `unsupported_schema`.
+- **Readers branch on `schema`:** `wait`, `inbox`, `watch`, events and MCP Tasks deliver v1 and v2 Answers side by side.
+
 ## Left to other tickets
 
 - **Lifecycle:** settled in [round-lifecycle.md](round-lifecycle.md), which added `supersedes`, `cancelled_by` and `superseded_by`.
 - **Agent identity:** settled in [agent-identity.md](agent-identity.md). Identity lives on the Agent session, so the Round has no `agent` block.
 - **Delegation:** settled in [delegation.md](delegation.md), which added `suggested_by`; `set_by` is unchanged.
 - **Transport:** settled in [transports.md](transports.md): the submit response, the shared error codes, and idempotency (the same on every door).
+- **Design Reviews:** settled in [design-review.md](design-review.md), which added `hermes.round/v2` and `hermes.answer/v2`.

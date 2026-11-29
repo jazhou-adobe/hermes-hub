@@ -2,6 +2,8 @@
 
 Status: **confirmed by the Human on 2026-11-20**, ticket [How does a Round move through its lifecycle?](https://github.com/jazhou-adobe/hermes-hub/issues/7). It builds on the [Round and Answer schema](round-schema.md). Terms follow `GLOSSARY.md`.
 
+**Amended by the Human on 2026-11-29** ([#50](https://github.com/jazhou-adobe/hermes-hub/issues/50), [#52](https://github.com/jazhou-adobe/hermes-hub/issues/52), [#53](https://github.com/jazhou-adobe/hermes-hub/issues/53), [#55](https://github.com/jazhou-adobe/hermes-hub/issues/55)): a Design Review Revision is a Round with its own rules, in [Revisions](#revisions) below and in full in [design-review.md](design-review.md).
+
 ## Round states
 
 ```mermaid
@@ -74,6 +76,24 @@ stateDiagram-v2
     - Submitting over the cap is rejected with an error naming the cap and the session's oldest pending Round.
     - A superseding submission is checked after the old Round is cancelled, so it never trips the cap.
 12. **What a waiting Agent sees.** While pending: only `pending` and the next deadline; locked values are not revealed early. Once ended: the full Answer document, whatever the Outcome. The framing on each door is in [transports.md](transports.md).
+
+## Revisions
+
+A Revision (`hermes.round/v2`) is a Round holding one internal `design` Question. These rules differ from, or add to, the rules above:
+
+| Rule | For a Revision |
+|---|---|
+| Unanswered Policy | **None: a Revision only waits.** It never Locks or expires; the Hub refuses `apply_recommended` and `cancel` on it. |
+| How many pending | **One per Design Review**, from any session. Another submit fails `revision_pending` (409) with the pending `round_id` and `callsign`. |
+| Idempotency (rule 10) | **None.** A retried submit gets `revision_pending` naming the Round it already made; the Agent collects it with `wait`. |
+| Supersede (rule 5) | Only your own pending Revision of the same Design Review. The new Round keeps the **Revision number**. The Round Draft (Verdicts, Pick, scores, note) carries over whole; there are no Question ids to match. The new `carry` replaces the old one. |
+| Carry | **Takes effect on Send.** If the Revision ends any other way the Carry is dropped and the Comments stay open. |
+| Dismiss, redirect, cancel (rules 4–5) | End only that Revision; the Design Review becomes Open. The Answer's `design` is `null`. Comment Drafts stay on the Design Review; Verdicts, Pick and scores are kept as **Not sent**. |
+| Close | A Design Review action on every door. With a Revision pending, its Round ends `cancelled` with `cancelled_by: human` or `agent`. |
+| Forget Agent (rule 6) | Cancels the session's pending Revisions too (`cancelled_by: human`); their Design Reviews become Open. |
+| Flood cap (rule 11) | A pending Revision counts toward the session's 10. |
+| Delivery (rule 8) | As for any Round. Reading a Design Review through `review show` is **not** delivery. |
+| Advisors | Skip Revisions. |
 
 ## Schema additions (additive, stays v1)
 
