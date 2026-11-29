@@ -10,6 +10,7 @@ import { linkClick } from "../router.ts";
 import { useStore } from "../store.ts";
 import { Callsign, copy, EndedRound, PendingRound, RoundStrip } from "../feed/Round.tsx";
 import { RevisionRound } from "../feed/RevisionRound.tsx";
+import { openViewer } from "../review/Viewer.tsx";
 import { draftValues, isAnswered } from "../feed/values.ts";
 
 const RUN_STATUS: Record<AdvisorRunView["status"], { word: string; tone: string; icon: IconName }> = {
@@ -55,7 +56,9 @@ function history(detail: RoundDetail): { at: string; text: string }[] {
         : answer.superseded_by
           ? `Replaced by ${answer.superseded_by}`
           : answer.cancelled_by === "human"
-            ? "Cancelled by Forget"
+            ? view.revision
+              ? "Cancelled by you (Close review or Forget)"
+              : "Cancelled by Forget"
             : answer.cancelled_by === "agent"
               ? `Cancelled by ${view.session.callsign}`
               : "Its last open Question locked";
@@ -227,6 +230,12 @@ export function RoundDetailPage({ id }: { id: string }) {
 
   const view: FeedRoundView | undefined = live ?? detail?.view;
   const fromFeed = view && (view.status === "pending" || detail?.in_feed);
+  const revision = view?.revision ?? null;
+
+  // A Design Review's latest Revision opens its viewer (design-review-viewer spec: Routes); older ones stay here, feedback only.
+  useEffect(() => {
+    if (revision?.latest) openViewer(revision.design_review_id, true);
+  }, [revision?.latest, revision?.design_review_id]);
 
   return (
     <section className="hh-page" aria-labelledby="detail-h">
@@ -247,6 +256,11 @@ export function RoundDetailPage({ id }: { id: string }) {
           Round detail
         </h1>
         <p className="hh-mono">/rounds/{id}</p>
+        {revision ? (
+          <a className="hh-link" href={`/reviews/${revision.design_review_id}`} onClick={linkClick(`/reviews/${revision.design_review_id}`)}>
+            Open the Design Review · {revision.title}
+          </a>
+        ) : null}
       </div>
       {error && !view ? (
         <section className="hh-card hh-stack" aria-labelledby="d-nf-h">

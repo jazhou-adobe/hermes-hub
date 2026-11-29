@@ -10,8 +10,10 @@ import { DEFAULT_SETTINGS, mergeSettings, type HubSettings } from "../settings.t
 import type {
   Answer,
   AnyAnswer,
+  CarryEntryDoc,
   CommentDoc,
   DesignFeedback,
+  Markdown,
   Outcome,
   PendingStatus,
   QuestionValue,
@@ -20,9 +22,11 @@ import type {
   RevisionDoc,
   RevisionWarning,
   Round,
+  RubricDoc,
   ScopeFeedback,
   ScopeRef,
   ThreadEntryDoc,
+  VariantDoc,
   Verdict,
 } from "../schema/types.ts";
 import {
@@ -127,6 +131,53 @@ export interface RevisionView {
   frame: string | null;
   warnings: RevisionWarning[];
   comment_drafts: CommentDraftsDoc;
+  /** Whether this is the Design Review's latest Revision (its `/rounds/<id>` opens the viewer). */
+  latest: boolean;
+}
+
+/** One page × state as the viewer shows it (design-review-viewer spec: Layout: Rail). */
+export interface ViewerScope {
+  page: string;
+  page_label: string;
+  state: string;
+  state_label: string;
+  /** One render per declared variant (`variant: null` without variants); `src` is null once Contents no longer serve. */
+  frames: { variant: string | null; src: string | null }[];
+  /** The persisted Verdict, as of the last Send. */
+  verdict: Verdict;
+  verdict_revision: number | null;
+  /** Listed in the latest Revision's `changed[]`. */
+  changed: boolean;
+}
+
+/** `GET /cc/design-reviews/:id`: everything the viewer at `/reviews/<id>` shows (design-review-viewer spec). */
+export interface ReviewViewerView {
+  design_review_id: string;
+  title: string;
+  status: Review["status"];
+  /** The latest Revision: the one the viewer always shows. */
+  revision: {
+    round_id: string;
+    n: number;
+    source: string;
+    source_kind: string;
+    source_ref?: string;
+    context?: Markdown;
+    variants: VariantDoc[];
+    recommended?: string;
+    rubric?: RubricDoc;
+    /** The Agent's proposed Carries, only while the Revision is Pending (applied on Send). */
+    carry: CarryEntryDoc[];
+    warnings: RevisionWarning[];
+  };
+  scopes: ViewerScope[];
+  /** Page × states the latest Revision no longer has that still hold open Comments ("Page removed"). */
+  removed: ScopeRef[];
+  /** Every Comment with its thread, open or closed (`change` is null). */
+  comments: CommentDoc[];
+  comment_drafts: CommentDraftsDoc;
+  /** The Pending Revision's Round (its Round Draft holds Verdicts, Pick and scores); null when none. */
+  pending: FeedRoundView | null;
 }
 
 interface AdvisorRunRow {
@@ -857,23 +908,101 @@ export class Engine {
         const row = this.scopeRow(drId, s.page, s.state);
         return { page: s.page, state: s.state, verdict: row?.verdict ?? null, verdict_revision: row?.verdict_revision ?? null };
       }),
-      comments: this.openComments(drId),
+      comments: this.commentDocs(drId, true),
     };
   }
 
   /**
-   * `review close` / `POST /v1/design-reviews/:id/close` (design-review spec: Close). An Agent on any
-   * door; the Human's own Close (through the Command Center) is not in v1.
+   * `review close` / `POST /v1/design-reviews/:id/close` by an Agent on any door, or the viewer's
+   * Close review by the Human (`POST /cc/design-reviews/:id/close`) (design-review spec: Close).
    */
-  closeDesignReview(drId: string): Review {
+  closeDesignReview(drId: string, by: "agent" | "human" = "agent"): Review {
     const dr = this.designReviewRow(drId);
     if (dr.status === "in_review") {
       const pending = this.pendingRevisionOf(drId)!; // invariant: in_review always has exactly one pending Revision
-      this.humanEnd(this.pendingRow(pending.round_id), "cancelled", { cancelled_by: "agent" }, undefined, false, undefined, true);
+      this.humanEnd(this.pendingRow(pending.round_id), "cancelled", { cancelled_by: by }, undefined, false, undefined, true);
     } else if (dr.status === "open") {
       this.db.query("UPDATE design_reviews SET status = 'closed', updated_at = ? WHERE id = ?").run(this.now(), drId);
     } // approved, rejected, closed: no-op
     return this.reviewOf(drId);
+  }
+
+  /** The viewer's one read (`GET /cc/design-reviews/:id`): the latest Revision, its renders, every thread and the Drafts. */
+  reviewViewer(drId: string): ReviewViewerView {
+    const dr = this.designReviewRow(drId);
+    const rev = this.db.query<RevisionRow, [string]>("SELECT * FROM revisions WHERE design_review_id = ? ORDER BY rowid DESC LIMIT 1").get(drId)!;
+    const doc: RevisionDoc = JSON.parse(rev.document);
+    const pending = this.pendingRevisionOf(drId);
+    const changed = new Set((doc.changed ?? []).map((c) => `${c.page}/${c.state}`));
+    const variants = doc.variants ?? [];
+    const pages = doc.pages?.length
+      ? doc.pages
+      : [{ id: DEFAULT_SCOPES[0]!.page, label: "Design", states: [{ id: DEFAULT_SCOPES[0]!.state, label: "Default" }] }];
+    const scopes: ViewerScope[] = pages.flatMap((page) =>
+      page.states.map((state) => {
+        const row = this.scopeRow(drId, page.id, state.id);
+        const frames = !doc.pages?.length
+          ? [{ variant: null, src: this.defaultFrame(rev) }]
+          : state.targets
+            ? variants.filter((v) => state.targets![v.id] !== undefined).map((v) => ({ variant: v.id, src: this.frameUrl(rev, state.targets![v.id]!) }))
+            : [{ variant: null, src: state.target === undefined ? null : this.frameUrl(rev, state.target) }];
+        return {
+          page: page.id,
+          page_label: page.label ?? page.id,
+          state: state.id,
+          state_label: state.label ?? state.id,
+          frames,
+          verdict: row?.verdict ?? null,
+          verdict_revision: row?.verdict_revision ?? null,
+          changed: changed.has(`${page.id}/${state.id}`),
+        };
+      }),
+    );
+    const comments = this.commentDocs(drId, false);
+    const known = new Set(scopes.map((s) => `${s.page}/${s.state}`));
+    const removed = new Map<string, ScopeRef>();
+    for (const c of comments) {
+      const key = `${c.page}/${c.state}`;
+      if (c.status === "open" && !known.has(key)) removed.set(key, { page: c.page, state: c.state });
+    }
+    return {
+      design_review_id: dr.id,
+      title: dr.title,
+      status: dr.status,
+      revision: {
+        round_id: rev.round_id,
+        n: rev.n,
+        source: rev.source,
+        source_kind: rev.source_kind,
+        ...(doc.source_ref !== undefined ? { source_ref: doc.source_ref } : {}),
+        ...(doc.context !== undefined ? { context: doc.context } : {}),
+        variants,
+        ...(doc.recommended !== undefined ? { recommended: doc.recommended } : {}),
+        ...(doc.rubric !== undefined ? { rubric: doc.rubric } : {}),
+        carry: pending ? (doc.carry ?? []) : [],
+        warnings: JSON.parse(rev.warnings),
+      },
+      scopes,
+      removed: [...removed.values()],
+      comments,
+      comment_drafts: JSON.parse(dr.comment_drafts),
+      pending: pending ? this.view(pending.round_id) : null,
+    };
+  }
+
+  /** `/r/<token>/<target>` (query and hash kept), or null when the file no longer serves. */
+  private frameUrl(rev: RevisionRow, target: string): string | null {
+    const path = targetPath(target);
+    if (!this.revisionFile(rev.token, path)) return null;
+    return `/r/${rev.token}/${path.split("/").map(encodeURIComponent).join("/")}${target.slice(path.length)}`;
+  }
+
+  /** With `pages[]` left out: the one stored file, or a bundle's `index.html`. */
+  private defaultFrame(rev: RevisionRow): string | null {
+    const entry = this.db
+      .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
+      .get(rev.round_id);
+    return entry ? this.frameUrl(rev, entry.path) : null;
   }
 
   private designReviewRow(id: string): DesignReviewRow {
@@ -973,13 +1102,13 @@ export class Engine {
     };
   }
 
-  /** Every open Comment, in the Answer/REVIEW shape, `change: null` (design-review spec: `review show`, "design"). */
-  private openComments(drId: string): CommentDoc[] {
+  /** Comments in the Answer/REVIEW shape, `change: null`: only open ones (`review show`, "design"), or all with their threads (the viewer). */
+  private commentDocs(drId: string, openOnly: boolean): CommentDoc[] {
     const rows = this.db
       .query<
         { id: string; page: string; state: string; variant: string | null; status: CommentDoc["status"]; created_revision: number; viewport: CommentDoc["viewport"]; theme: CommentDoc["theme"]; hmr_generation: number | null },
         [string]
-      >("SELECT id, page, state, variant, status, created_revision, viewport, theme, hmr_generation FROM comments WHERE design_review_id = ? AND status = 'open' ORDER BY id")
+      >(`SELECT id, page, state, variant, status, created_revision, viewport, theme, hmr_generation FROM comments WHERE design_review_id = ?${openOnly ? " AND status = 'open'" : ""} ORDER BY rowid`)
       .all(drId);
     return rows.map((r) => this.toCommentDoc(r, null, this.commentThread(drId, r.id)));
   }
@@ -1039,7 +1168,7 @@ export class Engine {
       .query<
         { id: string; page: string; state: string; variant: string | null; status: CommentDoc["status"]; created_revision: number; viewport: CommentDoc["viewport"]; theme: CommentDoc["theme"]; hmr_generation: number | null },
         [string]
-      >("SELECT id, page, state, variant, status, created_revision, viewport, theme, hmr_generation FROM comments WHERE design_review_id = ? ORDER BY id")
+      >("SELECT id, page, state, variant, status, created_revision, viewport, theme, hmr_generation FROM comments WHERE design_review_id = ? ORDER BY rowid")
       .all(drId);
     const out: CommentDoc[] = [];
     for (const r of rows) {
@@ -1887,19 +2016,13 @@ export class Engine {
     const dr = this.db.query<{ title: string; status: RevisionView["status"]; comment_drafts: string }, [string]>("SELECT title, status, comment_drafts FROM design_reviews WHERE id = ?").get(rev.design_review_id)!;
     const doc: RevisionDoc = JSON.parse(rev.document);
     const target = firstTarget(doc);
-    let frame: string | null = null;
-    if (target !== undefined) {
-      // pages[] declared: the viewer opens on the first page × state's render.
-      const path = targetPath(target);
-      const suffix = target.slice(path.length);
-      if (this.revisionFile(rev.token, path)) frame = `/r/${rev.token}/${path.split("/").map(encodeURIComponent).join("/")}${suffix}`;
-    } else {
-      // pages[] left out: the one stored file, or a bundle's index.html.
-      const entry = this.db
-        .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
-        .get(roundId);
-      if (entry && this.revisionFile(rev.token, entry.path)) frame = `/r/${rev.token}/${encodeURIComponent(entry.path)}`;
-    }
+    // pages[] declared: the first page × state's render; left out: the one stored file, or a bundle's index.html.
+    const frame = target !== undefined ? this.frameUrl(rev, target) : this.defaultFrame(rev);
+    const newer = this.db
+      .query<{ n: number }, [string, string]>(
+        "SELECT count(*) AS n FROM revisions WHERE design_review_id = ? AND rowid > (SELECT rowid FROM revisions WHERE round_id = ?)",
+      )
+      .get(rev.design_review_id, roundId)!.n;
     return {
       design_review_id: rev.design_review_id,
       n: rev.n,
@@ -1909,6 +2032,7 @@ export class Engine {
       frame,
       warnings: JSON.parse(rev.warnings),
       comment_drafts: JSON.parse(dr.comment_drafts),
+      latest: newer === 0,
     };
   }
 

@@ -861,6 +861,241 @@
   background: #fff;
 }
 
+/* The Design Review viewer, Rail layout (design-review-viewer spec). Styled here, not in the design master:
+   D2 (#66) was resolved locally, so every rule below is a gap listed in web/preview/GAPS.md ("Design
+   Review viewer"). Tokens only; no new values beyond layout sizes. */
+.hh-viewer {
+  display: grid;
+  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr) minmax(20rem, 26rem);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-areas:
+    'head head head'
+    'scopes stage rail';
+  gap: var(--hh-density-gap);
+  height: calc(100dvh - var(--hub-app-bar-height, 3.5rem) - 2 * var(--hh-density-inset));
+  min-height: 32rem;
+}
+
+.hh-viewer-head {
+  grid-area: head;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-1);
+}
+
+.hh-viewer-head h1:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.hh-viewer-source {
+  overflow-wrap: anywhere;
+}
+
+.hh-viewer-scopes {
+  grid-area: scopes;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-3);
+  min-height: 0;
+  overflow: auto;
+  padding-right: var(--hh-space-3);
+  border-right: var(--hh-border-width-thin) solid var(--hh-border);
+}
+
+.hh-viewer-scope-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hh-viewer-scope {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hh-space-1) var(--hh-space-2);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--hh-button-min-target);
+  padding: var(--hh-space-1) var(--hh-space-2);
+  border: var(--hh-border-width-thin) solid transparent;
+  border-left-width: var(--hh-border-width-heavy);
+  border-radius: var(--hh-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hh-viewer-scope:hover {
+  border-color: var(--hh-border);
+}
+
+.hh-viewer-scope[aria-current='true'] {
+  border-color: var(--hh-border);
+  border-left-color: var(--hh-accent);
+  background: var(--hh-surface-shelf);
+}
+
+.hh-viewer-scope-name {
+  flex: 1 1 100%;
+  font-weight: var(--hh-type-label-weight);
+}
+
+.hh-viewer-stage {
+  grid-area: stage;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.hh-viewer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hh-space-2) var(--hh-space-4);
+}
+
+.hh-viewer-toggles {
+  gap: var(--hh-space-1);
+}
+
+.hh-viewer-frames {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: minmax(0, 1fr);
+  gap: var(--hh-space-2);
+  min-height: 0;
+}
+
+.hh-viewer-frames[data-count='2'],
+.hh-viewer-frames[data-count='3'],
+.hh-viewer-frames[data-count='4'] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.hh-viewer-frames:fullscreen,
+.hh-viewer-cell:fullscreen {
+  box-sizing: border-box;
+  padding: var(--hh-density-inset);
+  background: var(--hh-background);
+}
+
+.hh-viewer-cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-1);
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+}
+
+.hh-viewer-frame-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 16rem;
+  overflow: hidden;
+  border: var(--hh-border-width-thin) solid var(--hh-border);
+  border-radius: var(--hh-radius-md);
+  background: var(--hh-surface-shelf);
+}
+
+.hh-viewer-frame-wrap[data-fit='false'] {
+  overflow: auto;
+}
+
+/* The frame's own canvas follows its explicit color-scheme (ADR 0005), so an unstyled design stays legible in Dark. */
+.hh-viewer-frame-wrap .hh-design-frame {
+  background: Canvas;
+}
+
+.hh-viewer-scale {
+  position: absolute;
+  right: var(--hh-space-2);
+  bottom: var(--hh-space-2);
+  z-index: 1;
+  padding: 0 var(--hh-space-1);
+  border-radius: var(--hh-radius-sm);
+  background: var(--hh-surface-panel);
+}
+
+.hh-viewer-empty {
+  padding: var(--hh-density-inset);
+}
+
+.hh-viewer-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-2);
+  min-height: 0;
+  padding-left: var(--hh-space-3);
+  border-left: var(--hh-border-width-thin) solid var(--hh-border);
+}
+
+.hh-viewer-rail-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.hh-viewer-thread {
+  padding: var(--hh-space-2) var(--hh-space-3);
+  border: var(--hh-border-width-thin) solid var(--hh-border);
+  border-radius: var(--hh-radius-md);
+  background: var(--hh-surface-panel);
+}
+
+.hh-viewer-thread-entries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-1);
+  margin: 0;
+  padding: 0 0 0 var(--hh-space-3);
+  border-left: var(--hh-border-width-thin) solid var(--hh-border);
+  list-style: none;
+}
+
+.hh-viewer-draft {
+  padding: var(--hh-space-2) var(--hh-space-3);
+  border: var(--hh-border-width-thin) dashed var(--hh-accent);
+  border-radius: var(--hh-radius-md);
+}
+
+.hh-viewer-score {
+  gap: var(--hh-space-1);
+  min-width: 6rem;
+}
+
+.hh-viewer-mix {
+  padding-left: var(--hh-space-4);
+}
+
+@media (max-width: 64rem) {
+  .hh-viewer {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    grid-template-areas: 'head' 'scopes' 'stage' 'rail';
+    height: auto;
+  }
+
+  .hh-viewer-frames {
+    min-height: 70vh;
+  }
+
+  .hh-viewer-scopes,
+  .hh-viewer-rail {
+    padding: 0;
+    border: 0;
+  }
+}
+
 /* Reduced motion wins over every timed rule above, whatever its specificity: the scene stands still, fully revealed. */
 @media (prefers-reduced-motion: reduce) {
   .hh-app-shell[data-nav='shown'] > .hh-app-shell-nav,

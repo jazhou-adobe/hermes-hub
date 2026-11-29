@@ -68,7 +68,7 @@ hermes-hub review show dr_…    # REVIEW {...}: status, latest_revision, open C
 hermes-hub review close dr_…   # ends it without a Verdict; a no-op once Approved, Rejected or Closed
 ```
 
-So far this covers the data model end to end — bundles, screenshots, pages, variants, Comments, Carry, Verdicts, Pick and Rubric scores (build slices R1–R4) — through the CLI, HTTP and the Command Center's APIs; the full viewer (the Board, the Rail, the Human writing Comments in the UI) and MCP tools land with the rest of the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2).
+So far this covers the data model end to end — bundles, screenshots, pages, variants, Comments, Carry, Verdicts, Pick and Rubric scores (build slices R1–R4) — through the CLI, HTTP and the Command Center's APIs, and the viewer's Rail at `/reviews/<dr_id>` (opened from the Feed card): page × state navigation, viewports, theme, variants side by side, threads with the Agent's Carries, Verdicts, Pick, the score grid and Close review. The Board, the `/reviews` list and MCP tools land with the rest of the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2).
 
 The Command Center lives at the Hub's URL: the Feed (`/`), Round detail (`/rounds/<id>`), the answered log (`/log`), Agents with Lanes (`/agents`) and Settings (`/settings`). Press `?` there for the key map.
 

@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 
-/** A tiny History-API router for the five Command Center routes: /, /rounds/:id, /log, /agents, /settings. */
+/** A tiny History-API router for the Command Center routes: /, /rounds/:id, /reviews/:id, /log, /agents, /settings. */
 export type Route =
   | { name: "feed" }
   | { name: "round"; id: string }
+  | { name: "review"; id: string }
   | { name: "log" }
   | { name: "agents" }
   | { name: "settings" }
@@ -13,14 +14,17 @@ function normalize(path: string): string {
   return path.replace(/\/+$/, "") || "/";
 }
 
+/** Parses a path; a `?query` (the viewer's `?at=page/state`) is ignored here and read by the page itself. */
 export function parseRoute(path: string): Route {
-  const p = normalize(path);
+  const p = normalize(path.split("?")[0]!);
   if (p === "/") return { name: "feed" };
   if (p === "/log") return { name: "log" };
   if (p === "/agents") return { name: "agents" };
   if (p === "/settings") return { name: "settings" };
   const round = /^\/rounds\/([^/]+)$/.exec(p);
   if (round) return { name: "round", id: decodeURIComponent(round[1]!) };
+  const review = /^\/reviews\/([^/]+)$/.exec(p);
+  if (review) return { name: "review", id: decodeURIComponent(review[1]!) };
   return { name: "not-found" };
 }
 
@@ -34,9 +38,11 @@ function set(path: string): void {
 
 window.addEventListener("popstate", () => set(location.pathname));
 
-export function navigate(path: string): void {
+/** `replace` swaps the current history entry (a redirect, e.g. a latest Revision's `/rounds/<id>` to its viewer). */
+export function navigate(path: string, replace = false): void {
   if (normalize(path) === current) return;
-  history.pushState({}, "", path);
+  if (replace) history.replaceState({}, "", path);
+  else history.pushState({}, "", path);
   set(path);
   window.scrollTo(0, 0);
 }

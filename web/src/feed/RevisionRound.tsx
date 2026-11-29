@@ -14,6 +14,7 @@ import {
   sendRevision,
 } from "../api.ts";
 import { Icon } from "../icons.tsx";
+import { linkClick } from "../router.ts";
 import { announce, useNow } from "../store.ts";
 import {
   RoundHead,
@@ -139,8 +140,9 @@ export function RevisionRound({
         ...(nextChoice ? { verdict: toVerdict(nextChoice) } : {}),
         ...(nextNote ? { note: nextNote } : {}),
       };
+      // Keep what the viewer drafted on this Round (page × state Verdicts, Pick, scores).
       void saveDraft(view.id, {
-        design: { overall },
+        design: { ...view.draft?.design, overall },
         ...(nextMessage ? { message: nextMessage } : {}),
       }).catch(() => {});
     }, DRAFT_DEBOUNCE_MS);
@@ -185,7 +187,8 @@ export function RevisionRound({
       verdict: toVerdict(choice),
       ...(note.trim() ? { note } : {}),
     };
-    void act(() => sendRevision(view.id, { overall }), "Verdict sent");
+    const { overall: _drafted, ...rest } = view.draft?.design ?? {};
+    void act(() => sendRevision(view.id, { ...rest, overall }), "Verdict sent");
   }
 
   function openPanel(next: Panel) {
@@ -239,6 +242,13 @@ export function RevisionRound({
                 <span className="hh-badge" data-tone="info">
                   Design Review · Rev {revision.n}
                 </span>
+                <a
+                  className="hh-link"
+                  href={`/reviews/${revision.design_review_id}`}
+                  onClick={linkClick(`/reviews/${revision.design_review_id}`)}
+                >
+                  Open viewer
+                </a>
                 {revision.frame ? (
                   <a
                     className="hh-link"

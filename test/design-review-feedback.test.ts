@@ -305,3 +305,67 @@ describe("R4 · Feedback: Comments, Carry, Verdicts, Pick, Rubric and Drafts", (
     expect(await badChanged.json()).toMatchObject({ code: "invalid_round", errors: [{ pointer: "/changed/0" }] });
   });
 });
+
+describe("R5 · the viewer's read and the Human's Close review", () => {
+  test("renders per page × state × variant, every thread, Carries only while pending, Page removed; Close cancels as the Human", async () => {
+    const { url, dir, token } = await up();
+    const site = bundle(dir);
+    const viewer = async (id: string) => (await fetch(`${url}/cc/design-reviews/${id}`)).json();
+
+    const rev1 = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: site }, review_title: "Site", pages: PAGES, variants: VARIANTS, recommended: "B" })).json();
+    const dr = rev1.design_review_id;
+    const at = (page: string, state: string, text: string) => ({ page, state, variant: null, text, viewport: 1440, theme: "dark" });
+    expect((await put(url, `/cc/design-reviews/${dr}/comment-drafts`, { new: [at("home", "default", "Bigger hero"), at("pricing", "annual", "Show the saving")], resolve: [], reopen: [], withdraw: [] })).status).toBe(200);
+
+    let v = await viewer(dr);
+    expect(v.pending.id).toBe(rev1.round_id);
+    expect(v.comment_drafts.new).toHaveLength(2);
+    expect(v.scopes.map((s: { page: string; state: string }) => `${s.page}/${s.state}`)).toEqual(["home/default", "pricing/monthly", "pricing/annual"]);
+    const annual = v.scopes[2].frames;
+    expect(annual.map((f: { variant: string }) => f.variant)).toEqual(["A", "B"]);
+    expect(annual[1].src).toMatch(/^\/r\/[^/]+\/topo\/pricing\.html\?billing=annual$/);
+    const served = await fetch(`${url}${annual[1].src}`);
+    expect(served.status).toBe(200);
+    expect(await served.text()).toEndWith("<html>topo pricing</html>"); // after the injected Storage shim
+    expect(v.revision).toMatchObject({ n: 1, recommended: "B", carry: [] });
+
+    expect((await post(url, `/cc/rounds/${rev1.round_id}/send`, { overall: { verdict: null }, scopes: [{ page: "home", state: "default", verdict: "approve" }] })).status).toBe(200);
+    v = await viewer(dr);
+    expect(v.pending).toBeNull();
+    expect(v.status).toBe("open");
+    expect(v.scopes[0]).toMatchObject({ verdict: "approve", verdict_revision: 1, changed: false });
+    expect(v.comments.map((c: { id: string; status: string }) => [c.id, c.status])).toEqual([["c1", "open"], ["c2", "open"]]);
+
+    // Rev 2 drops pricing/annual (c2 stays open there), proposes a Carry on c1 and changes home/default.
+    const rev2 = await (
+      await submitRevision(url, token, {
+        schema: "hermes.round/v2",
+        source: { path: site },
+        design_review_id: dr,
+        pages: [PAGES[0], { id: "pricing", states: [PAGES[1]!.states[0]] }],
+        variants: VARIANTS,
+        changed: [{ page: "home", state: "default" }],
+        carry: [{ comment: "c1", disposition: "resolved", note: "Hero is 2x now" }],
+      })
+    ).json();
+    v = await viewer(dr);
+    expect(v.revision).toMatchObject({ n: 2, carry: [{ comment: "c1", disposition: "resolved" }] });
+    expect(v.pending.id).toBe(rev2.round_id);
+    expect(v.removed).toEqual([{ page: "pricing", state: "annual" }]);
+    expect(v.scopes[0]).toMatchObject({ verdict: "approve", verdict_revision: 1, changed: true });
+    expect(v.comments.find((c: { id: string }) => c.id === "c1").status).toBe("open"); // a Carry applies only on Send
+
+    const detail1 = await (await fetch(`${url}/cc/rounds/${rev1.round_id}`)).json();
+    const detail2 = await (await fetch(`${url}/cc/rounds/${rev2.round_id}`)).json();
+    expect([detail1.view.revision.latest, detail2.view.revision.latest]).toEqual([false, true]);
+
+    const closed = await post(url, `/cc/design-reviews/${dr}/close`, {});
+    expect(await closed.json()).toMatchObject({ status: "closed", pending: null });
+    const answer = await (await fetch(`${url}/v1/rounds/${rev2.round_id}?wait=5`, { headers: { "Hermes-Session": token } })).json();
+    expect(answer).toMatchObject({ schema: "hermes.answer/v2", outcome: "cancelled", cancelled_by: "human", design: null });
+    v = await viewer(dr);
+    expect(v).toMatchObject({ status: "closed", pending: null, revision: { carry: [] } });
+    expect(v.comments.find((c: { id: string }) => c.id === "c1").status).toBe("open"); // the unsent Carry never applied
+    expect((await fetch(`${url}/cc/design-reviews/dr_missing`)).status).toBe(404);
+  });
+});

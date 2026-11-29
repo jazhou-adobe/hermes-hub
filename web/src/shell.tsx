@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Agents } from "./agents/Agents.tsx";
 import { RoundDetailPage } from "./detail/RoundDetail.tsx";
+import { ReviewViewer } from "./review/Viewer.tsx";
 import { Feed } from "./feed/Feed.tsx";
 import { hhmm, plural } from "./format.ts";
 import { Icon, type IconName } from "./icons.tsx";
@@ -91,6 +92,7 @@ function LiveRegion() {
 const TITLES: Record<string, string> = {
   feed: "Feed",
   round: "Round detail",
+  review: "Design Review",
   log: "Answered log",
   agents: "Agents",
   settings: "Settings",
@@ -234,6 +236,8 @@ export function App() {
             <Feed />
           ) : route.name === "round" ? (
             <RoundDetailPage key={route.id} id={route.id} />
+          ) : route.name === "review" ? (
+            <ReviewViewer key={route.id} id={route.id} />
           ) : route.name === "log" ? (
             <Log />
           ) : route.name === "agents" ? (

@@ -225,6 +225,7 @@ export async function startServer(
       "/log": devCommandCenter,
       "/agents": devCommandCenter,
       "/settings": devCommandCenter,
+      "/reviews/:id": devCommandCenter,
     };
   } else {
     const { index, assets } = await buildCommandCenter();
@@ -235,6 +236,7 @@ export async function startServer(
       "/log": { GET: page },
       "/agents": { GET: page },
       "/settings": { GET: page },
+      "/reviews/:id": { GET: page },
       "/assets/:file": {
         GET: handle<"/assets/:file">((req) => {
           const asset = assets.get(req.params.file);
@@ -377,6 +379,12 @@ export async function startServer(
           engine.saveDraft(req.params.id, await jsonBody(req, "invalid_answer"));
           return Response.json({ ok: true });
         }),
+      },
+      "/cc/design-reviews/:id": {
+        GET: handle<"/cc/design-reviews/:id">((req) => Response.json(engine.reviewViewer(req.params.id))),
+      },
+      "/cc/design-reviews/:id/close": {
+        POST: handle<"/cc/design-reviews/:id/close">((req) => Response.json(engine.closeDesignReview(req.params.id, "human"))),
       },
       "/cc/design-reviews/:id/comment-drafts": {
         PUT: handle<"/cc/design-reviews/:id/comment-drafts">(async (req) => {

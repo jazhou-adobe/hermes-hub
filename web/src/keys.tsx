@@ -17,6 +17,17 @@ export const KEY_MAP: [string, string][] = [
   ["?", "Key map"],
 ];
 
+/** The Design Review viewer's keys (design-review-viewer spec: Keys). */
+export const VIEWER_KEY_MAP: [string, string][] = [
+  ["j / k", "Next / previous page × state"],
+  ["a / r", "Approve / reject the current page × state (again to undo)"],
+  ["c", "Comment on the current page × state"],
+  ["v", "Cycle the viewport (1440 → 834 → 390)"],
+  ["t", "Cycle the theme (Light → Dark → System)"],
+  ["f", "Full screen; Esc leaves"],
+  ["⌘↵ / Ctrl↵", "Send the pending Revision"],
+];
+
 const TEXT_INPUTS: Record<string, true> = {
   text: true,
   search: true,
@@ -85,7 +96,7 @@ export function KeyList() {
   );
 }
 
-export function KeyMapTable({ caption }: { caption: string }) {
+export function KeyMapTable({ caption, rows = KEY_MAP }: { caption: string; rows?: [string, string][] }) {
   return (
     <div className="hh-table-wrap" data-density="compact" role="region" tabIndex={0} aria-label={caption}>
       <table className="hh-table">
@@ -97,7 +108,7 @@ export function KeyMapTable({ caption }: { caption: string }) {
           </tr>
         </thead>
         <tbody>
-          {KEY_MAP.map(([key, action]) => (
+          {rows.map(([key, action]) => (
             <tr key={key}>
               <td>
                 <kbd className="hh-kbd">{key}</kbd>
@@ -157,6 +168,8 @@ export function KeyMapDialog() {
           {shortcuts ? "Keys never fire inside a text field, except ⌘↵." : "Single-key shortcuts are off (Settings → Notifications and keys). ⌘↵ still sends."}
         </p>
         <KeyMapTable caption="Key map" />
+        <h3 className="hh-label">Design Review viewer</h3>
+        <KeyMapTable caption="Design Review viewer keys" rows={VIEWER_KEY_MAP} />
       </div>
       <div className="hh-overlay-foot">
         <button type="button" className="hh-button" onClick={() => ref.current?.close()}>
