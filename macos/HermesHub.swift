@@ -32,6 +32,11 @@ func sameOrigin(_ a: URL, _ b: URL) -> Bool {
     && (a.port ?? (a.scheme == "https" ? 443 : 80)) == (b.port ?? (b.scheme == "https" ? 443 : 80))
 }
 
+/// The Hub's host over plain http, on any port: where its Preview proxy ports listen.
+func sameHost(_ a: URL, _ b: URL) -> Bool {
+  a.scheme?.lowercased() == "http" && b.scheme?.lowercased() == "http" && a.host?.lowercased() == b.host?.lowercased()
+}
+
 func escapeHTML(_ s: String) -> String {
   s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
     .replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
@@ -205,6 +210,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
     if url.scheme == "about" || url.scheme == "data" || sameOrigin(url, hubURL) {
       return decisionHandler(action.shouldPerformDownload ? .download : .allow)
+    }
+    // A design frame (macos-app spec: Design frames): the Hub's Preview proxy ports are the Hub's
+    // host on another port, and stay in the frame; anywhere else is cancelled silently.
+    if let frame = action.targetFrame, !frame.isMainFrame {
+      return decisionHandler(sameHost(url, hubURL) ? .allow : .cancel)
     }
     // Any other site (a Round's links, docs) opens in the default browser.
     decisionHandler(.cancel)
