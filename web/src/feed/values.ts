@@ -12,6 +12,21 @@ export function draftValues(draft: Draft | null): Record<string, Value> {
   return Object.fromEntries(Object.entries(draft.questions).map(([id, q]) => [id, q.value]));
 }
 
+/**
+ * The values a Pending Round opens with: each open choice or approve/reject Question starts on its Recommended option
+ * (command-center spec: Answering a Round), and the Draft's own values win over that. Free-text is never prefilled.
+ */
+export function initialValues(questions: Question[], draft: Draft | null, locked: Record<string, unknown>): Record<string, Value> {
+  const values: Record<string, Value> = {};
+  for (const q of questions) {
+    if (locked[q.id]) continue;
+    if (q.kind === "single" && q.recommended) values[q.id] = { selected: q.recommended };
+    else if (q.kind === "multi" && q.recommended?.length) values[q.id] = { selected: [...q.recommended] };
+    else if (q.kind === "approve" && q.recommended) values[q.id] = { decision: q.recommended, edited: false };
+  }
+  return { ...values, ...draftValues(draft) };
+}
+
 export function isAnswered(value: Value): boolean {
   if (value == null || typeof value !== "object") return false;
   const v = value as Record<string, unknown>;

@@ -44,7 +44,7 @@ All are `--hh-<name>` CSS variables or the Tailwind utilities that map to them.
 - A policy timer without its policy sentence, or any countdown on a "keep waiting" Round.
 - Auto-submitting the Human's Answer, or sending a draft when a policy fires.
 - New Rounds that steal focus, move scroll, or open overlays; toasts in the page flow (use `.hh-toast-region[data-placement="top"]`).
-- Prefilling a free-text Answer with the recommended text, or preselecting a recommended option. Show it with **Use it**.
+- Prefilling a free-text Answer with the recommended text; show it with **Use it**. (A recommended option, by contrast, is preselected in the Feed.)
 - More than one sticky action bar, or a bar that hides the last Question or the focused control (use `.hh-answer-bar[data-sticky="true"]` inside a page-scroll Round).
 - Dimming a locked or ended Question to show it is read-only; the "Locked" or Outcome word says it.
 - A modal dialog for Dismiss, Redirect or Ask advisor; they are inline panels in the Round.

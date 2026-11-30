@@ -23,7 +23,7 @@ import { Markdown } from "../markdown.tsx";
 import { announce, openRound, useNow } from "../store.ts";
 import { Attachment } from "./Attachment.tsx";
 import { domId, Question, type SuggestionState } from "./Question.tsx";
-import { approveParts, draftValues, isAnswered, sameValue, toSendValue, type Value } from "./values.ts";
+import { approveParts, draftValues, initialValues, isAnswered, sameValue, toSendValue, type Value } from "./values.ts";
 
 const DRAFT_DEBOUNCE_MS = 500;
 
@@ -320,7 +320,9 @@ export function PendingRound({
 }) {
   const { round, locks } = view;
   const now = useNow();
-  const [values, setValues] = useState<Record<string, Value>>(() => draftValues(view.draft));
+  const [values, setValues] = useState<Record<string, Value>>(() => initialValues(round.questions, view.draft, locks));
+  // The Recommended preselection alone: a Suggestion may still replace a Question left on it.
+  const [preset] = useState(() => initialValues(round.questions, null, locks));
   const [note, setNote] = useState(view.draft?.note ?? "");
   const [notesOpen, setNotesOpen] = useState(Boolean(view.draft?.note));
   const [redirectMessage, setRedirectMessage] = useState(view.draft?.message ?? "");
@@ -359,7 +361,7 @@ export function PendingRound({
     setValues((prev) => {
       const next = { ...prev };
       for (const [qid, s] of Object.entries(latestRun.suggestion!.questions)) {
-        if (locks[qid] || isAnswered(next[qid])) continue;
+        if (locks[qid] || (isAnswered(next[qid]) && !sameValue(next[qid], preset[qid]))) continue;
         next[qid] = s.value;
         fills.add(qid);
       }

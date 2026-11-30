@@ -11,7 +11,7 @@ Machine-readable: [`round.schema.json`](round.schema.json) (JSON Schema 2020-12)
 - **One document over every transport.** A Round (or Answer) is the same JSON over HTTP and MCP. No field depends on the transport.
 - **Ids, not labels.** Options and Questions have stable Agent-chosen ids (`^[a-z0-9][a-z0-9_-]{0,63}$`, unique within the Round). Answers return ids, so labels can be reworded.
 - **No HTML.** `prompt`, `title` and labels are plain text. `context`, `detail` and markdown attachments are CommonMark with raw HTML stripped.
-- **The recommendation is a marker, never a preselection.** The Command Center shows it; the Human chooses.
+- **The recommendation is a marker and a preselection.** In the Feed the Command Center opens choice and approve/reject Questions on it; the Human confirms or changes it. Free-text recommended text is never prefilled.
 - **Versioned.** `schema: "hermes.round/v1"` / `"hermes.answer/v1"`. Additive changes stay v1, and unknown fields are ignored. The Hub rejects an unknown major version with a clear error. The Hub Skill pins the version. `hermes.round/v2` is not "the next Round format": it means a Revision, and later additive changes to plain Rounds stay v1.
 
 ## Round (Agent → Hub)

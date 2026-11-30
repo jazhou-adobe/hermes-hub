@@ -61,7 +61,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 ## Answering a Round
 
 - **Question kinds** follow the schema.
-  - The **Recommended option** is marked and **never preselected**.
+  - The **Recommended option** is marked and **preselected**: an open single, multi or approve/reject Question opens on it, so Send takes it unless the Human changes it. A saved Draft value wins over the preselection, and an Advisor's Suggestion may replace a Question still on it.
   - Free-text Recommended text is shown with "Use it" and is never prefilled.
 - **Locked Questions** (their policy fired) go read-only and show "Policy applied recommended · HH:MM" or "Policy cancelled · HH:MM". Their Draft value is kept as "Not sent". The Round stays Pending until no open Question is left (lifecycle).
 - **Drafts are saved to the Hub** as the Human types (debounced). They survive a reload, are carried over on Supersede, and are recorded as "Not sent" when a Lock or Outcome overtakes them. A policy never sends a Draft.

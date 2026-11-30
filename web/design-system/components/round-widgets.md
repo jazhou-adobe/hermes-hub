@@ -210,7 +210,7 @@ Marks the option the Agent recommends. It is a marker, not a Round status.
 - The row gets `data-recommended="true"`: a thick `--hh-recommended` border on every side of the row (3:1 against `strip` and `background`). Once the row is chosen, the chosen boundary (`--hh-strip-foreground`) replaces it; the word stays.
 - Inside the row, `.hh-recommended` is a label in `--hh-recommended` / `--hh-recommended-foreground` with the `check` icon and the word "Recommended". When the Question's policy is "apply recommended", it reads "Recommended · applied if unanswered"; on a locked Question whose policy applied it, "Recommended · applied". Long markers wrap on narrow screens.
 - The marker is part of the option's accessible description, so it is heard with the option.
-- It never preselects the option. The Human chooses.
+- In the Feed the option starts selected (the Hub preselects it); the Human confirms or changes it.
 
 ### Free-text Recommended — `.hh-recommended-text`
 
