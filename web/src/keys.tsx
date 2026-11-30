@@ -14,6 +14,7 @@ export const KEY_MAP: [string, string][] = [
   ["e", "Redirect"],
   ["v", "Ask advisor"],
   ["[", "Show / hide the side navigation"],
+  ["s / Shift+S", "Next / previous Standby scene, while the Feed is empty"],
   ["?", "Key map"],
 ];
 

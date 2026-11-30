@@ -1,5 +1,6 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { callsignTone, countdown, plural } from "../format.ts";
+import { isTextField } from "../keys.tsx";
 import { useNow, useStore } from "../store.ts";
 import { Caption, Chatter, DeckScene, hash, HoldScene, Hud, NightScene, Readouts, seeded, SkyScene, type Line, type Loop } from "./StandbyScenes.tsx";
 
@@ -145,46 +146,51 @@ const SCENES: Record<SceneName, { title: string; credit: string }> = {
   night: { title: "Night side", credit: FIREFLY },
 };
 
-/** A quiet Feed moves to another scene every five minutes. */
+/** A quiet Feed moves to another scene after five minutes on one. */
 const ROTATE_MS = 5 * 60_000;
 /** The transit: shutters close over the old scene, the new one swaps in behind them at the midpoint, then they open. */
 const TRANSIT_MS = 1600;
+/** `s` / `Shift+S` step through the scenes in this order. */
+const ORDER = Object.keys(SCENES) as SceneName[];
 
 /** The scene last shown, so coming back to a quiet Feed opens on a different one. */
 let lastScene: SceneName | null = null;
 
 function pickScene(not: SceneName | null): SceneName {
-  const names = (Object.keys(SCENES) as SceneName[]).filter((s) => s !== not);
+  const names = ORDER.filter((s) => s !== not);
   return names[Math.floor(Math.random() * names.length)]!;
 }
 
-/** A random scene on arrival, then a transit to another every ROTATE_MS. Reduced motion swaps without the transit. */
-function useScene(): { scene: SceneName; transit: SceneName | null } {
+/**
+ * A random scene on arrival, then a transit to another random one after ROTATE_MS on each. `change` runs the same
+ * transit to a chosen scene (the keys) and restarts the clock. Reduced motion swaps without the transit.
+ */
+function useScene(): { scene: SceneName; transit: SceneName | null; change: (next: SceneName) => void } {
   const [scene, setScene] = useState(() => pickScene(lastScene));
   const [transit, setTransit] = useState<SceneName | null>(null);
+  const timers = useRef<number[]>([]);
+  const change = useCallback((next: SceneName) => {
+    for (const t of timers.current) window.clearTimeout(t);
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setTransit(null);
+      setScene(next);
+      return;
+    }
+    setTransit(next);
+    timers.current = [window.setTimeout(() => setScene(next), TRANSIT_MS / 2), window.setTimeout(() => setTransit(null), TRANSIT_MS)];
+  }, []);
   useEffect(() => {
     lastScene = scene;
-  }, [scene]);
-  useEffect(() => {
-    let swap = 0;
-    let land = 0;
-    const id = setInterval(() => {
-      const next = pickScene(lastScene);
-      if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        setScene(next);
-        return;
-      }
-      setTransit(next);
-      swap = window.setTimeout(() => setScene(next), TRANSIT_MS / 2);
-      land = window.setTimeout(() => setTransit(null), TRANSIT_MS);
-    }, ROTATE_MS);
-    return () => {
-      clearInterval(id);
-      window.clearTimeout(swap);
-      window.clearTimeout(land);
-    };
-  }, []);
-  return { scene, transit };
+    const id = window.setTimeout(() => change(pickScene(scene)), ROTATE_MS);
+    return () => window.clearTimeout(id);
+  }, [scene, change]);
+  useEffect(
+    () => () => {
+      for (const t of timers.current) window.clearTimeout(t);
+    },
+    [],
+  );
+  return { scene, transit, change };
 }
 
 function OrbitScene({ loop, craft }: { loop: Loop; craft: Craft[] }) {
@@ -212,7 +218,23 @@ function OrbitScene({ loop, craft }: { loop: Loop; craft: Craft[] }) {
 
 /** The full Standby: one scene at a time behind the shell, with the letterbox, the credit and the transit over it. */
 function Stage({ loop, craft }: { loop: Loop; craft: Craft[] }) {
-  const { scene, transit } = useScene();
+  const { scene, transit, change } = useScene();
+  const shortcuts = useStore((s) => s.settings.shortcuts);
+  // The scene a key steps from: the one arriving, while a transit runs.
+  const current = transit ?? scene;
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key.toLowerCase() !== "s" || !shortcuts || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isTextField(e.target as Element) || document.querySelector("dialog[open]")) return;
+      e.preventDefault();
+      const step = e.shiftKey ? -1 : 1;
+      change(ORDER[(ORDER.indexOf(current) + step + ORDER.length) % ORDER.length]!);
+    }
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [shortcuts, current, change]);
+
   return (
     <section className="hh-standby" data-size="full" aria-labelledby="standby-h">
       <div key={scene} className="hh-standby-scene" data-scene={scene} data-leaving={(transit !== null && transit !== scene) || undefined}>
@@ -230,6 +252,14 @@ function Stage({ loop, craft }: { loop: Loop; craft: Craft[] }) {
       </div>
       <span className="hh-standby-letterbox" data-edge="top" aria-hidden="true"></span>
       <span className="hh-standby-letterbox" data-edge="bottom" aria-hidden="true"></span>
+      {shortcuts ? (
+        <p className="hh-standby-keys">
+          <kbd className="hh-kbd">S</kbd>
+          <span>
+            next scene · <span className="hh-mono">{ORDER.indexOf(current) + 1}/{ORDER.length}</span> {SCENES[current].title}
+          </span>
+        </p>
+      ) : null}
       <p className="hh-standby-credit">{SCENES[scene].credit}</p>
       {transit ? (
         <div key={transit} className="hh-standby-transit" aria-hidden="true">

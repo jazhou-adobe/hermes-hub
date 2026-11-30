@@ -125,16 +125,80 @@ function Plate({ children }: { children?: ReactNode }) {
   );
 }
 
+/** A point in the plate's 1920 × 1080 space as percentages of the plate, plus any custom properties for its motion. */
+function at(x: number, y: number, vars: Record<string, string> = {}): CSSProperties {
+  return { left: `${(x / 1920) * 100}%`, top: `${(y / 1080) * 100}%`, ...vars } as CSSProperties;
+}
+
 /** A label pinned to a point on the plate; `end` hangs it to the left of the point. */
 function Tag(props: { x: number; y: number; agent?: string; status: string; name?: string; anchor?: "end" | "above" }) {
-  const style = { left: `${(props.x / 1920) * 100}%`, top: `${(props.y / 1080) * 100}%` } as CSSProperties;
   return (
-    <span className="hh-standby-tag" data-agent={props.agent} data-anchor={props.anchor} style={style}>
+    <span className="hh-standby-tag" data-agent={props.agent} data-anchor={props.anchor} style={at(props.x, props.y)}>
       <small>{props.status}</small>
       {props.name}
     </span>
   );
 }
+
+type Spark = [x: number, y: number, vars: Record<string, string>];
+
+/** Seeded points of light in a box on the plate, each with its own delay, period and size. `skip` boxes stay dark. */
+function sparks(seed: number, count: number, box: [number, number, number, number], skip: [number, number, number, number][] = []): Spark[] {
+  const rand = seeded(seed);
+  const out: Spark[] = [];
+  while (out.length < count) {
+    const x = box[0] + rand() * (box[2] - box[0]);
+    const y = box[1] + rand() * (box[3] - box[1]);
+    const vars = { "--delay": `${(rand() * 6).toFixed(2)}s`, "--period": `${(2 + rand() * 4).toFixed(2)}s`, "--size": `${(2 + rand() * 3).toFixed(1)}px` };
+    if (!skip.some(([x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2)) out.push([x, y, vars]);
+  }
+  return out;
+}
+
+function Sparks({ points, kind }: { points: Spark[]; kind: string }) {
+  return (
+    <>
+      {points.map(([x, y, vars], i) => (
+        <span key={i} className="hh-standby-spark" data-kind={kind} style={at(x, y, vars)}></span>
+      ))}
+    </>
+  );
+}
+
+/** A light crossing the frame along a row of the plate: a satellite, a shuttle, a meteor. */
+function Flyby({ y, kind, delay }: { y: number; kind: string; delay: string }) {
+  return <span className="hh-standby-flyby" data-kind={kind} style={at(0, y, { "--delay": delay })}></span>;
+}
+
+// Ambient motion, placed on the photographs (plate space).
+/** Launch control: the console lamps along the desks, the lights up the launch tower. */
+const HOLD_CONSOLES = sparks(3, 22, [40, 900, 1880, 960]);
+const HOLD_TOWER = sparks(5, 9, [600, 280, 780, 640]);
+const HOLD_LAMPS: [number, number][] = [
+  [824, 116],
+  [950, 116],
+  [1074, 116],
+];
+const HOLD_VAPOUR: [number, number, string][] = [
+  [1120, 650, "0s"],
+  [1260, 640, "3s"],
+  [1010, 670, "6s"],
+  [1380, 660, "9s"],
+];
+/** The deck: the catapult's chase lights from the deck edge to the craft, the floodlights on their poles. */
+const DECK_CHASE = Array.from({ length: 14 }, (_, i): [number, number] => [560 + (620 * i) / 13, 500 - (155 * i) / 13]);
+const DECK_FLOODS = sparks(8, 6, [620, 240, 1720, 260]);
+/** The sky: glints across open sky, clear of the telescope and the dome. */
+const SKY_GLINTS = sparks(13, 46, [0, 0, 1560, 900], [
+  [160, 560, 1060, 1080],
+  [1300, 300, 1920, 1080],
+]);
+/** The night side: city lights below, lightning in the clouds. */
+const NIGHT_CITIES = sparks(21, 34, [120, 660, 760, 920]);
+const NIGHT_FLASHES: [number, number, string, string][] = [
+  [500, 110, "1s", "7s"],
+  [190, 210, "4s", "11s"],
+];
 
 const quietFor = (loop: Loop): string => (loop.quietSince > 0 ? countdown(loop.now - loop.quietSince) : "00:00");
 const seen = (a: AgentView): string => `idle since ${hhmm(a.last_seen)}`;
@@ -152,7 +216,16 @@ export function HoldScene({ loop }: { loop: Loop }) {
   ];
   return (
     <>
-      <Plate />
+      <Plate>
+        {HOLD_LAMPS.map(([x, y], i) => (
+          <span key={x} className="hh-standby-lamp" style={at(x, y, { "--delay": `${i * 0.4}s` })}></span>
+        ))}
+        {HOLD_VAPOUR.map(([x, y, delay]) => (
+          <span key={x} className="hh-standby-vapour" style={at(x, y, { "--delay": delay })}></span>
+        ))}
+        <Sparks points={HOLD_TOWER} kind="tower" />
+        <Sparks points={HOLD_CONSOLES} kind="console" />
+      </Plate>
       <Hud label="Launch control · planned hold" detail={plural(loop.onLoop.length, "station")} now={loop.now} />
       <section className="hh-standby-panel" aria-label="Status check">
         <h3>Status check · continued hold</h3>
@@ -210,6 +283,13 @@ export function DeckScene({ loop }: { loop: Loop }) {
   return (
     <>
       <Plate>
+        <Flyby y={90} kind="shuttle" delay="4s" />
+        {DECK_CHASE.map(([x, y], i) => (
+          <span key={i} className="hh-standby-chase" style={at(x, y, { "--delay": `${i * 0.09}s` })}></span>
+        ))}
+        <span className="hh-standby-vapour" data-kind="steam" style={at(1300, 320, { "--delay": "0s" })}></span>
+        <span className="hh-standby-vapour" data-kind="steam" style={at(1240, 330, { "--delay": "5s" })}></span>
+        <Sparks points={DECK_FLOODS} kind="flood" />
         <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
           {pinned.map((a, i) => (
             <g key={a.id} data-agent={callsignTone(a.callsign)}>
@@ -351,10 +431,12 @@ export function SkyScene({ loop }: { loop: Loop }) {
   return (
     <>
       <Plate>
+        <Sparks points={SKY_GLINTS} kind="glint" />
+        <Flyby y={120} kind="meteor" delay="3s" />
         <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
           {constellations.map((c) => (
             <g key={c.callsign} data-agent={callsignTone(c.callsign)}>
-              {c.stars.length > 1 ? <polyline points={c.stars.map(([x, y]) => `${x},${y}`).join(" ")} /> : null}
+              {c.stars.length > 1 ? <polyline pathLength={1} points={c.stars.map(([x, y]) => `${x},${y}`).join(" ")} /> : null}
               {c.stars.map(([x, y], i) => (
                 <g key={i} className="hh-standby-node" data-twinkle={i % 3 === 0 || undefined}>
                   <circle cx={x} cy={y} r="11" />
@@ -417,6 +499,11 @@ export function NightScene({ loop }: { loop: Loop }) {
     <>
       <Plate>
         <span className="hh-standby-sunrise"></span>
+        {NIGHT_FLASHES.map(([x, y, delay, period]) => (
+          <span key={x} className="hh-standby-flash" style={at(x, y, { "--delay": delay, "--period": period })}></span>
+        ))}
+        <Sparks points={NIGHT_CITIES} kind="city" />
+        <Flyby y={250} kind="satellite" delay="6s" />
         <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
           {NIGHT_TRACKS.map((offset, i) => (
             <circle key={offset} className="hh-standby-night-track" data-ring={i + 1} cx={LIMB.cx} cy={LIMB.cy} r={LIMB.r + offset} />
@@ -426,19 +513,24 @@ export function NightScene({ loop }: { loop: Loop }) {
             const [x2, y2] = onTrack(52, deg);
             return <line key={deg} className="hh-standby-night-mark" x1={x1} y1={y1} x2={x2} y2={y2} />;
           })}
+        </svg>
+        {/* The craft slide along their tracks: the layer turns about the limb's centre, which the tracks share. */}
+        <div className="hh-standby-orbiting">
+          <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
+            {craft.map((a, i) => {
+              const [x, y] = onTrack(NIGHT_TRACKS[i % NIGHT_TRACKS.length]!, NIGHT_BEARINGS[i]!);
+              return (
+                <g key={a.id} data-agent={callsignTone(a.callsign)} data-idle={a.liveness === "idle" || undefined} transform={`translate(${x} ${y})`}>
+                  <rect className="hh-standby-night-craft" x="-8" y="-8" width="16" height="16" transform="rotate(45)" />
+                </g>
+              );
+            })}
+          </svg>
           {craft.map((a, i) => {
             const [x, y] = onTrack(NIGHT_TRACKS[i % NIGHT_TRACKS.length]!, NIGHT_BEARINGS[i]!);
-            return (
-              <g key={a.id} data-agent={callsignTone(a.callsign)} data-idle={a.liveness === "idle" || undefined} transform={`translate(${x} ${y})`}>
-                <rect className="hh-standby-night-craft" x="-8" y="-8" width="16" height="16" transform="rotate(45)" />
-              </g>
-            );
+            return <Tag key={a.id} x={x + 18} y={y - 14} anchor="above" agent={callsignTone(a.callsign)} status={a.liveness === "live" ? "Live" : seen(a)} name={a.callsign} />;
           })}
-        </svg>
-        {craft.map((a, i) => {
-          const [x, y] = onTrack(NIGHT_TRACKS[i % NIGHT_TRACKS.length]!, NIGHT_BEARINGS[i]!);
-          return <Tag key={a.id} x={x + 18} y={y - 14} anchor="above" agent={callsignTone(a.callsign)} status={a.liveness === "live" ? "Live" : seen(a)} name={a.callsign} />;
-        })}
+        </div>
       </Plate>
       <Hud label="Station track · night pass" detail={`In shadow ${quietFor(loop)}`} now={loop.now} />
       <Caption

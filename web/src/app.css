@@ -681,7 +681,7 @@
 .hh-standby-push {
   position: absolute;
   inset: 0;
-  animation: hh-standby-push 60s var(--hh-easing-standard) 2.6s infinite alternate;
+  animation: hh-standby-push 45s var(--hh-easing-standard) 2.6s infinite alternate;
 }
 .hh-standby-plate-photo {
   position: absolute;
@@ -715,9 +715,12 @@
   transform-origin: center;
   animation: hh-standby-ping 4s var(--hh-easing-enter) infinite;
 }
-/* Sky chart: the constellations, and a ring round the newest star (the photograph's own amber one). */
+/* Sky chart: the constellations (drawing themselves in once the plate has focused), and a ring round the newest
+   star (the photograph's own amber one). */
 .hh-standby-overlay polyline {
   stroke-opacity: 0.7;
+  stroke-dasharray: 1;
+  animation: hh-standby-draw 2.4s var(--hh-easing-standard) 2s both;
 }
 .hh-standby-node circle:first-child {
   stroke-opacity: 0.55;
@@ -770,6 +773,147 @@
   mix-blend-mode: screen;
   opacity: 0.5;
   animation: hh-standby-glare 9s var(--hh-easing-standard) infinite alternate;
+}
+
+/* Ambient motion on the plates: points of light, lamps, vapour, chase lights, flashes and craft crossing the frame.
+   Each rests at its calm state, so reduced motion leaves a still, lit picture. */
+.hh-standby-spark {
+  position: absolute;
+  width: var(--size, 3px);
+  height: var(--size, 3px);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--hh-strip);
+  box-shadow: 0 0 0.5rem 0.0625rem color-mix(in srgb, var(--hh-strip) 60%, transparent);
+  opacity: 0.7;
+  animation: hh-standby-twinkle var(--period, 3s) var(--hh-easing-standard) var(--delay, 0s) infinite alternate;
+}
+.hh-standby-spark[data-kind='console'] {
+  width: 0.3rem;
+  height: 0.2rem;
+  border-radius: 0;
+  background: var(--standby-ink);
+  box-shadow: 0 0 0.375rem color-mix(in srgb, var(--standby-ink) 70%, transparent);
+  animation: hh-standby-blink var(--period, 3s) steps(1, end) var(--delay, 0s) infinite;
+}
+.hh-standby-spark[data-kind='city'] {
+  width: 2px;
+  height: 2px;
+  background: color-mix(in srgb, var(--hh-pending) 55%, var(--hh-strip));
+  box-shadow: 0 0 0.375rem color-mix(in srgb, var(--hh-pending) 60%, transparent);
+}
+.hh-standby-spark[data-kind='flood'] {
+  box-shadow: 0 0 1.25rem 0.375rem color-mix(in srgb, var(--hh-strip) 45%, transparent);
+}
+/* Launch control's countdown lamps flicker in turn. */
+.hh-standby-lamp {
+  position: absolute;
+  width: 6%;
+  aspect-ratio: 1.4;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--hh-pending) 70%, var(--hh-strip)), transparent);
+  mix-blend-mode: screen;
+  opacity: 0.45;
+  animation: hh-standby-flicker 3.2s steps(1, end) var(--delay, 0s) infinite;
+}
+/* Vapour rolling off the pad (and steam off the catapult), rising and thinning. */
+.hh-standby-vapour {
+  --vx: 12%;
+  position: absolute;
+  width: 14%;
+  aspect-ratio: 2;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--hh-strip) 55%, transparent), transparent);
+  filter: blur(0.75rem);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: hh-standby-vent 12s var(--hh-easing-standard) var(--delay, 0s) infinite;
+}
+.hh-standby-vapour[data-kind='steam'] {
+  --vx: -18%;
+  width: 10%;
+  animation-duration: 10s;
+}
+/* The catapult's chase lights run toward the craft on the rail. */
+.hh-standby-chase {
+  position: absolute;
+  width: 0.4rem;
+  height: 0.4rem;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--hh-pending) 60%, var(--hh-strip));
+  box-shadow: 0 0 0.75rem 0.25rem color-mix(in srgb, var(--hh-pending) 55%, transparent);
+  opacity: 0.25;
+  animation: hh-standby-chase 1.8s var(--hh-easing-exit) var(--delay, 0s) infinite;
+}
+/* Lightning lighting the clouds from inside, a double flash now and then. */
+.hh-standby-flash {
+  position: absolute;
+  width: 16%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--hh-info) 40%, var(--hh-strip)), transparent);
+  mix-blend-mode: screen;
+  opacity: 0;
+  animation: hh-standby-lightning var(--period, 9s) linear var(--delay, 0s) infinite;
+}
+/* A light crossing the frame left to right: a shuttle off the deck, a satellite over the night side, a meteor. */
+.hh-standby-flyby {
+  position: absolute;
+  width: 7%;
+  height: 2px;
+  translate: 0 -50%;
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--hh-strip) 70%, transparent));
+  opacity: 0;
+  animation: hh-standby-flyby 28s linear var(--delay, 0s) infinite;
+}
+.hh-standby-flyby::after {
+  content: '';
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hh-strip);
+  box-shadow: 0 0 0.625rem 0.125rem var(--hh-strip);
+}
+.hh-standby-flyby[data-kind='meteor'] {
+  width: 12%;
+  rotate: 14deg;
+  animation-name: hh-standby-meteor-run;
+  animation-duration: 13s;
+}
+.hh-standby-flyby[data-kind='satellite'] {
+  width: 2%;
+  animation-duration: 40s;
+}
+/* Night side: the craft layer turns about the limb's centre, so craft and labels slide along their tracks. */
+.hh-standby-orbiting {
+  position: absolute;
+  inset: 0;
+  transform-origin: 51.04% 347.96%;
+  animation: hh-standby-arc 40s var(--hh-easing-standard) 2.6s infinite alternate;
+}
+
+/* The scene key, bottom left in the letterbox. */
+.hh-standby-keys {
+  position: absolute;
+  left: var(--hh-space-4);
+  bottom: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: var(--hh-space-2);
+  height: var(--standby-bar);
+  margin: 0;
+  color: color-mix(in srgb, var(--hh-strip) 60%, black);
+  font-family: var(--hh-font-mono);
+  font-size: 0.6875rem;
+  animation: hh-standby-rise 0.9s var(--hh-easing-enter) 2s both;
 }
 
 /* Tags: a callsign pinned to a point on the plate, hanging right of it, left of it (`end`) or above it. */
@@ -1032,7 +1176,8 @@
 /* Phones: the scope rises clear of the title card, which drops its lead sentence (the readouts carry the state); the
    plate keeps its picture but drops the callsign tags, which would crowd it. */
 @media (max-width: 40rem) {
-  .hh-standby-tag {
+  .hh-standby-tag,
+  .hh-standby-keys {
     display: none;
   }
   .hh-standby-credit {
@@ -1080,7 +1225,112 @@
 }
 @keyframes hh-standby-push {
   to {
-    transform: scale(1.06) translate(-0.8%, 0.5%);
+    transform: scale(1.08) translate(-1%, 0.6%);
+  }
+}
+@keyframes hh-standby-draw {
+  from {
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes hh-standby-flicker {
+  0%,
+  100% {
+    opacity: 0.45;
+  }
+  8% {
+    opacity: 1;
+  }
+  12% {
+    opacity: 0.55;
+  }
+  16% {
+    opacity: 0.95;
+  }
+  55% {
+    opacity: 0.6;
+  }
+}
+@keyframes hh-standby-vent {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  20% {
+    opacity: 0.6;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--vx), -45%) scale(1.9);
+  }
+}
+@keyframes hh-standby-chase {
+  0% {
+    opacity: 1;
+    transform: scale(1.6);
+  }
+  22%,
+  100% {
+    opacity: 0.25;
+    transform: none;
+  }
+}
+@keyframes hh-standby-lightning {
+  0%,
+  100% {
+    opacity: 0;
+  }
+  2% {
+    opacity: 0.9;
+  }
+  3% {
+    opacity: 0.1;
+  }
+  4.5% {
+    opacity: 0.7;
+  }
+  7% {
+    opacity: 0;
+  }
+}
+@keyframes hh-standby-flyby {
+  0% {
+    opacity: 0;
+    transform: translateX(-100%);
+  }
+  2%,
+  30% {
+    opacity: 1;
+  }
+  32%,
+  100% {
+    opacity: 0;
+    transform: translateX(1450%);
+  }
+}
+@keyframes hh-standby-meteor-run {
+  0% {
+    opacity: 0;
+    transform: translateX(0);
+  }
+  1% {
+    opacity: 1;
+  }
+  7%,
+  100% {
+    opacity: 0;
+    transform: translateX(520%);
+  }
+}
+@keyframes hh-standby-arc {
+  from {
+    transform: rotate(-1.6deg);
+  }
+  to {
+    transform: rotate(1.6deg);
   }
 }
 @keyframes hh-standby-leave {
