@@ -2,7 +2,7 @@
 name: hermes-hub
 description: Ask the Human a decision through Hermes Hub and get their Answer back, or have them review a rendered UI design. Use when you reach a decision you cannot or should not make alone (a trade-off the Human owns, an approval before a risky or visible action, an ambiguous requirement), when the Human must look at HTML/UI designs or screenshots, after resuming a session that may have Answers waiting, or when a hermes-hub command fails.
 metadata:
-  version: 0.2.0
+  version: 0.3.0
 ---
 
 # Hermes Hub: ask the Human, get the Answer
