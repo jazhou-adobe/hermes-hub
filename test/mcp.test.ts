@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import type { Server } from "bun";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -75,10 +77,18 @@ function freePort(): number {
 
 const servers: Server<undefined>[] = [];
 const closers: (() => Promise<void>)[] = [];
+const dirs: string[] = [];
 afterEach(async () => {
   for (const close of closers.splice(0)) await close().catch(() => {});
   for (const server of servers.splice(0)) server.stop(true);
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
+
+function tempDir(): string {
+  const dir = mkdtempSync(join(tmpdir(), "hermes-mcp-"));
+  dirs.push(dir);
+  return dir;
+}
 
 interface Hub {
   url: string;
@@ -93,7 +103,7 @@ async function up(pendingPerSession = DEFAULT_CONFIG.limits.pending_per_session)
   const port = freePort();
   const url = `http://127.0.0.1:${port}`;
   const config = { ...DEFAULT_CONFIG, limits: { ...DEFAULT_CONFIG.limits, pending_per_session: pendingPerSession } };
-  const engine = new Engine(db, url, clock, config);
+  const engine = new Engine(db, url, clock, config, undefined, join(tempDir(), "contents"));
   servers.push(await startServer(engine, port, undefined, undefined, clock));
   return { url, engine, clock };
 }
@@ -467,11 +477,14 @@ describe("hermes-hub mcp (the real stdio process)", () => {
     const sessionId = crypto.randomUUID();
     const first = spawnShim(hub.url, sessionId);
     const rpc = await transportRpc(first, "tasks");
-    expect((await rpc("tools/list", {})).result!.tools).toMatchObject([
-      { name: "hermes_ask" },
-      { name: "hermes_wait" },
-      { name: "hermes_cancel" },
-      { name: "hermes_inbox" },
+    expect(((await rpc("tools/list", {})).result!.tools as { name: string }[]).map((t) => t.name)).toEqual([
+      "hermes_ask",
+      "hermes_review",
+      "hermes_wait",
+      "hermes_cancel",
+      "hermes_inbox",
+      "hermes_review_show",
+      "hermes_review_close",
     ]);
     const id = String((await ask(rpc)).result!.taskId);
     expect(id).toMatch(/^r_/);
@@ -532,5 +545,103 @@ describe("/mcp identity and guard", () => {
     });
     expect(res.status).toBe(403);
     expect((await res.json()).code).toBe("forbidden");
+  });
+});
+
+/** A one-file Revision; `extra` adds fields (design_review_id, changed, …). */
+function revisionDoc(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  const file = join(tempDir(), "page.html");
+  writeFileSync(file, "<!doctype html><title>Page</title><h1>Page</h1>");
+  return { schema: "hermes.round/v2", review_title: "Settings sheet", source: { path: file }, ...extra };
+}
+
+const MCP_CLIENTS: [string, (hub: Hub) => Promise<Client>][] = [
+  ["stdio shim, 2025 handshake", (hub) => shimClient(hub, "legacy")],
+  ["stdio shim, 2026-07-28", (hub) => shimClient(hub, "modern")],
+  ["/mcp, legacy-stateless", (hub) => hubClient(hub, "legacy")],
+  ["/mcp, 2026-07-28", (hub) => hubClient(hub, "modern")],
+];
+
+describe.each(MCP_CLIENTS)("Design Reviews through %s", (_name, connect) => {
+  const call = async (client: Client, name: string, args: Record<string, unknown>) => {
+    const res = (await client.callTool({ name, arguments: args })) as Record<string, unknown>;
+    return { isError: Boolean(res.isError), content: res.structuredContent as Record<string, unknown> };
+  };
+
+  test("hermes_review → the Human approves → the v2 Answer; hermes_review_show reads the ended Design Review", async () => {
+    const hub = await up();
+    const client = await connect(hub);
+    const created = nextRound(hub.engine);
+    const reviewed = call(client, "hermes_review", { revision: revisionDoc() });
+    hub.engine.sendRevision(await created, { overall: { verdict: "approve", note: "Ship it" } });
+    const { content: answer } = await reviewed;
+    expect(answer).toMatchObject({ schema: "hermes.answer/v2", outcome: "answered", design: { revision: 1, status: "approved", overall: { verdict: "approve" } } });
+    const drId = (answer.design as { design_review_id: string }).design_review_id;
+    expect(await call(client, "hermes_review_show", { design_review_id: drId })).toEqual({
+      isError: false,
+      content: expect.objectContaining({ design_review_id: drId, title: "Settings sheet", status: "approved", pending: null }),
+    });
+  });
+
+  test("pending at 50 s names the Design Review; hermes_wait collects; close cancels a pending Revision", async () => {
+    const hub = await up();
+    const client = await connect(hub);
+    const reviewed = call(client, "hermes_review", { revision: revisionDoc() });
+    await hub.clock.armed(WAIT_BOUND_MS);
+    hub.clock.advance(WAIT_BOUND_MS);
+    const { content: pending } = await reviewed;
+    expect(pending).toEqual({ status: "pending", round_id: expect.stringMatching(/^r_/), design_review_id: expect.stringMatching(/^dr_/), revision: 1, next_deadline: null });
+    const drId = String(pending.design_review_id);
+
+    // The Human asks for changes; Rev 2 waits again, and closing the Design Review cancels it.
+    const waited = call(client, "hermes_wait", { round_id: pending.round_id });
+    hub.engine.sendRevision(String(pending.round_id), { overall: { verdict: null } });
+    expect((await waited).content).toMatchObject({ schema: "hermes.answer/v2", design: { status: "open" } });
+
+    const rev2 = call(client, "hermes_review", { revision: revisionDoc({ design_review_id: drId, changed: [] }) });
+    await hub.clock.armed(WAIT_BOUND_MS);
+    hub.clock.advance(WAIT_BOUND_MS);
+    const { content: pending2 } = await rev2;
+    expect(pending2).toMatchObject({ status: "pending", design_review_id: drId, revision: 2 });
+    expect(await call(client, "hermes_review", { revision: revisionDoc({ design_review_id: drId, changed: [] }) })).toEqual({
+      isError: true,
+      content: expect.objectContaining({ code: "revision_pending", round_id: pending2.round_id }),
+    });
+    expect((await call(client, "hermes_review_close", { design_review_id: drId })).content).toMatchObject({ design_review_id: drId, status: "closed", pending: null });
+    expect((await call(client, "hermes_wait", { round_id: pending2.round_id })).content).toMatchObject({ outcome: "cancelled", design: null });
+  });
+
+  test("errors: no revision object, a relative path, no design_review_id, an unknown one", async () => {
+    const hub = await up();
+    const client = await connect(hub);
+    expect(await call(client, "hermes_review", {})).toEqual({ isError: true, content: expect.objectContaining({ code: "invalid_round" }) });
+    expect(await call(client, "hermes_review", { revision: revisionDoc({ source: { path: "design/page.html" } }) })).toEqual({
+      isError: true,
+      content: expect.objectContaining({ code: "invalid_round", errors: expect.arrayContaining([expect.objectContaining({ pointer: "/source/path" })]) }),
+    });
+    expect(await call(client, "hermes_review_show", {})).toEqual({ isError: true, content: expect.objectContaining({ code: "not_found" }) });
+    expect(await call(client, "hermes_review_close", { design_review_id: "dr_nope" })).toEqual({ isError: true, content: expect.objectContaining({ code: "not_found" }) });
+  });
+});
+
+describe.each(RPCS)("Design Review Tasks through %s", (_name, connect) => {
+  test("hermes_review returns a task that completes with the v2 Answer; tasks/cancel leaves the Design Review open", async () => {
+    const hub = await up();
+    const rpc = await connect(hub, "tasks");
+    const review = () => rpc("tools/call", { name: "hermes_review", arguments: { revision: revisionDoc() } });
+
+    const id = String((await review()).result!.taskId);
+    expect((await rpc("tasks/get", { taskId: id })).result).toMatchObject({ taskId: id, status: "working" });
+    hub.engine.sendRevision(id, { overall: { verdict: "reject" } });
+    expect((await rpc("tasks/get", { taskId: id })).result).toMatchObject({
+      status: "completed",
+      result: { structuredContent: { schema: "hermes.answer/v2", round_id: id, design: { status: "rejected" } } },
+    });
+
+    const other = String((await review()).result!.taskId);
+    expect(await rpc("tasks/cancel", { taskId: other })).toMatchObject({ result: {} });
+    expect((await rpc("tasks/get", { taskId: other })).result).toMatchObject({ taskId: other, status: "cancelled" });
+    const drId = hub.engine.reviewList().find((r) => r.status !== "rejected")!.design_review_id;
+    expect(hub.engine.reviewOf(drId)).toMatchObject({ status: "open", pending: null });
   });
 });

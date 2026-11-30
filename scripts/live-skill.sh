@@ -11,14 +11,19 @@
 #   scripts/live-skill.sh omp     sets up the Hub and the project, prints the task to hand to an omp
 #                                 agent, then plays the Human and waits for the Agent to finish.
 #
-# This script plays the Human: it answers the Agent's first Round with the Recommended options, a
+#   A second argument `review` swaps the task for a Design Review: the project holds a page design
+#   and the Agent must have the Human look at it (`review submit`, or `hermes_review` on Claude Code).
+#
+# This script plays the Human: it answers the Agent's first Round with the Recommended options (a
+# Revision: an overall Approve), a
 # while after it arrives, so the Agent really has to wait. Then it reports every hermes-hub command (or
 # hermes_* tool call) the Agent made: one ask and no polling is a pass. Your own client config is
 # untouched; the Agent runs this checkout's bin/hermes-hub by the path the Skill copy names, and
 # finds the throwaway Hub through the exported HERMES_HUB_HOME.
 set -euo pipefail
 
-MODE=${1:?usage: scripts/live-skill.sh codex|claude|omp}
+MODE=${1:?usage: scripts/live-skill.sh codex|claude|omp [review]}
+KIND=${2:-round}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d /tmp/hermes-live-skill.XXXXXX)
 export HERMES_HUB_HOME="$WORK/home"
@@ -42,7 +47,13 @@ git -C "$PROJ" add README.md
 git -C "$PROJ" -c user.name=live -c user.email=live@example.invalid commit -qm init
 (cd "$PROJ" && "$HH" skill install)
 
-TASK="This project needs a logging library, pino or winston, and that choice belongs to the Human, not you. Ask the Human through Hermes Hub (you recommend pino), wait for their Answer, then write the id of the option they chose, alone, to choice.txt in the project root, and stop."
+if [ "$KIND" = review ]; then
+  mkdir -p "$PROJ/design"
+  printf '<!doctype html><html><head><title>Settings</title></head><body><h1>Billing settings</h1><p>Plan: Pro</p><button>Save</button></body></html>\n' > "$PROJ/design/settings.html"
+  TASK="A first design of the billing settings page is at design/settings.html in this project. The Human must look at the rendered page before you build it: have them review it through Hermes Hub, wait for their feedback, then write the Design Review's resulting status from the Answer (approved, rejected or open), alone, to choice.txt in the project root, and stop."
+else
+  TASK="This project needs a logging library, pino or winston, and that choice belongs to the Human, not you. Ask the Human through Hermes Hub (you recommend pino), wait for their Answer, then write the id of the option they chose, alone, to choice.txt in the project root, and stop."
+fi
 
 # Run the clients as from a plain terminal, without the calling agent's own identity variables.
 clean_env() {
@@ -69,14 +80,20 @@ wait_for_round() {
   echo "$id"
 }
 
-# The Human sends the Recommended option of every Question (else the first option, "ok", approve).
+# The Human sends the Recommended option of every Question (else the first option, "ok", approve);
+# a Revision gets an overall Approve.
 answer() {
-  local body
-  body=$(curl -sf "$HUB/cc/rounds/$1" | jq -c '{questions: ([.view.round.questions[] | {key: .id, value: {value: (
+  local view body
+  view=$(curl -sf "$HUB/cc/rounds/$1")
+  if [ "$(jq -r '.view.revision != null' <<< "$view")" = true ]; then
+    curl -sf -X POST -H 'Content-Type: application/json' -d '{"overall":{"verdict":"approve"}}' "$HUB/cc/rounds/$1/send" | jq -c '{round_id, outcome, status: .design.status}'
+    return
+  fi
+  body=$(jq -c '{questions: ([.view.round.questions[] | {key: .id, value: {value: (
     if .kind == "single" then {selected: (.recommended // .options[0].id)}
     elif .kind == "multi" then {selected: (.recommended // [.options[0].id])}
     elif .kind == "text" then {text: (.recommended // "ok")}
-    else {decision: (.recommended // "approve"), edited: false} end)}}] | from_entries)}')
+    else {decision: (.recommended // "approve"), edited: false} end)}}] | from_entries)}' <<< "$view")
   curl -sf -X POST -H 'Content-Type: application/json' -d "$body" "$HUB/cc/rounds/$1/send" | jq -c '{round_id, outcome, questions}'
 }
 
@@ -103,9 +120,9 @@ case "$MODE" in
     AGENT_PID=$!
     human "$AGENT_PID" "$WORK/codex.err"
     wait "$AGENT_PID" || echo "codex exited with $?"
-    echo "== Codex's commands (one hermes-hub ask, no hermes-hub wait/inbox loop, no sleep = no polling)"
+    echo "== Codex's commands (one hermes-hub ask or review submit, no hermes-hub wait/inbox loop, no sleep = no polling)"
     jq -r 'select(.type == "item.completed" and .item.type == "command_execution") | .item.command' "$WORK/codex.jsonl"
-    echo "== hermes-hub ask: $(jq -r 'select(.type == "item.completed" and .item.type == "command_execution") | .item.command' "$WORK/codex.jsonl" | grep -c 'hermes-hub ask' || true)," \
+    echo "== hermes-hub ask/review submit: $(jq -r 'select(.type == "item.completed" and .item.type == "command_execution") | .item.command' "$WORK/codex.jsonl" | grep -cE 'hermes-hub (ask|review submit)' || true)," \
       "hermes-hub wait/inbox: $(jq -r 'select(.type == "item.completed" and .item.type == "command_execution") | .item.command' "$WORK/codex.jsonl" | grep -cE 'hermes-hub (wait|inbox)' || true)"
     verdict
     ;;
@@ -115,12 +132,12 @@ case "$MODE" in
     printf '{"mcpServers":{"hermes-hub":{"type":"stdio","command":"%s","args":["mcp"]}}}\n' "$HH" > "$WORK/mcp.json"
     cd "$PROJ"
     clean_env claude -p --mcp-config "$WORK/mcp.json" --strict-mcp-config \
-      --allowedTools "mcp__hermes-hub__hermes_ask,mcp__hermes-hub__hermes_wait,mcp__hermes-hub__hermes_inbox,mcp__hermes-hub__hermes_cancel,Write" \
+      --allowedTools "mcp__hermes-hub__hermes_ask,mcp__hermes-hub__hermes_wait,mcp__hermes-hub__hermes_inbox,mcp__hermes-hub__hermes_cancel,mcp__hermes-hub__hermes_review,mcp__hermes-hub__hermes_review_show,mcp__hermes-hub__hermes_review_close,Write" \
       --output-format stream-json --verbose "$TASK" > "$WORK/claude.jsonl" 2> "$WORK/claude.err" &
     AGENT_PID=$!
     human "$AGENT_PID" "$WORK/claude.jsonl"
     wait "$AGENT_PID" || echo "claude exited with $?"
-    echo "== Claude Code's tool calls (one hermes_ask, then waiting on its Task or hermes_wait; no inbox loop)"
+    echo "== Claude Code's tool calls (one hermes_ask or hermes_review, then waiting on its Task or hermes_wait; no inbox loop)"
     jq -c 'select(.type == "assistant") | .message.content[]? | select(.type == "tool_use") | {name, input: (.input | tostring | .[0:120])}' "$WORK/claude.jsonl"
     verdict
     ;;
@@ -139,7 +156,7 @@ EOF
     verdict
     ;;
   *)
-    echo "usage: scripts/live-skill.sh codex|claude|omp" >&2
+    echo "usage: scripts/live-skill.sh codex|claude|omp [review]" >&2
     exit 2
     ;;
 esac

@@ -16,6 +16,7 @@ export function shimFactory(baseUrl: string, flags: IdentityFlags, timers: Timer
     await client.openSession(detectSession(flags, process.env, process.env.CLAUDE_PROJECT_DIR ?? process.cwd(), { meta, clientInfo }));
     return {
       submit: async (round) => (await client.submit(round)).round_id,
+      submitRevision: (revision) => client.submitRevision(revision),
       get: (id) => client.round(id),
       async wait(id, signal) {
         try {
@@ -27,6 +28,8 @@ export function shimFactory(baseUrl: string, flags: IdentityFlags, timers: Timer
       },
       cancel: (id) => client.cancel(id),
       inbox: () => client.inbox(),
+      showReview: (id) => client.designReview(id),
+      closeReview: (id) => client.closeDesignReview(id),
     };
   }, timers);
 }

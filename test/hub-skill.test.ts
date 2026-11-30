@@ -12,7 +12,7 @@ import { INSTRUCTIONS, TOOLS } from "../src/mcp/tools.ts";
 import { SKILL_SOURCE, WRAPPER } from "../src/paths.ts";
 import { hubChecks } from "../src/schema/checks.ts";
 import type { Round } from "../src/schema/types.ts";
-import { validateAnswer, validateRound } from "../src/schema/validate.ts";
+import { validateAnswer, validateRevision, validateRevisionAnswer, validateRound } from "../src/schema/validate.ts";
 import { VERSION } from "../src/version.ts";
 
 const MAIN = join(import.meta.dir, "../src/cli/main.ts");
@@ -142,7 +142,7 @@ describe("the Hub Skill's content", () => {
     expect(leaks("GET /v1/rounds/r_1?wait=25, GET /v1/hub, /mcp, ~/.claude/settings.json")).toEqual([]);
 
     const files = skillFiles();
-    expect(files.map((f) => relative(SKILL_SOURCE, f)).sort()).toEqual(["SKILL.md", "references/round-format.md"]);
+    expect(files.map((f) => relative(SKILL_SOURCE, f)).sort()).toEqual(["SKILL.md", "references/design-review.md", "references/round-format.md"]);
     for (const file of files) expect({ file, leaks: leaks(readFileSync(file, "utf8")) }).toEqual({ file, leaks: [] });
     for (const text of [INSTRUCTIONS, ...TOOLS.map((t) => t.description ?? "")]) expect(leaks(text)).toEqual([]);
   });
@@ -155,9 +155,10 @@ describe("the Hub Skill's content", () => {
     }
   });
 
-  test("every JSON example is a valid Round or Answer", () => {
+  test("every JSON example is a valid Round, Answer, or Revision manifest", () => {
     let rounds = 0;
     let answers = 0;
+    let manifests = 0;
     for (const file of skillFiles()) {
       for (const [, block] of readFileSync(file, "utf8").matchAll(/```json\n([\s\S]*?)```/g)) {
         const doc = JSON.parse(block!);
@@ -165,6 +166,14 @@ describe("the Hub Skill's content", () => {
           expect(validateRound(doc)).toEqual([]);
           expect(hubChecks(doc as Round)).toEqual([]);
           rounds++;
+        } else if (doc.schema === "hermes.answer/v2") {
+          expect(validateRevisionAnswer(doc)).toEqual([]);
+          answers++;
+        } else if (doc.schema === undefined) {
+          // A `review submit --manifest`: the CLI adds schema and source; --review or --title come as flags.
+          const flags = doc.changed ? { design_review_id: "dr_example" } : { review_title: "Example" };
+          expect({ file, errors: validateRevision({ schema: "hermes.round/v2", source: { path: "/abs/site" }, ...flags, ...doc }) }).toEqual({ file, errors: [] });
+          manifests++;
         } else {
           expect(validateAnswer(doc)).toEqual([]);
           answers++;
@@ -172,7 +181,8 @@ describe("the Hub Skill's content", () => {
       }
     }
     expect(rounds).toBe(2);
-    expect(answers).toBe(1);
+    expect(answers).toBe(2);
+    expect(manifests).toBe(3);
   });
 
   test("the MCP instructions and each tool description fit Claude Code's 2 KiB description cap", () => {
@@ -428,7 +438,7 @@ describe("hermes-hub doctor", () => {
     await run(b, root, ["skill", "install"]);
     const res = await run(b, root, ["doctor"], { env: { HERMES_HUB_URL: url, HERMES_HUB_APP: dirname(WRAPPER) } });
     expect(res.code).toBe(0);
-    expect(res.stdout).toContain(`Hub      ${url}: reachable, Hub ${VERSION}`);
+    expect(res.stdout).toContain(`Hub      ${url}: reachable, Hub ${VERSION}, schemas hermes.round/v1, hermes.round/v2`);
     expect(res.stdout).toContain(`Skill    ${join(root, SKILL_DIR)}: ${VERSION}, uncommitted (in .git/info/exclude)`);
     expect(res.stdout).toContain("MCP shim  registered, User config (available in all your projects)");
     expect(res.stdout).toContain(`{ "sandbox": { "network": { "allowedDomains": ["127.0.0.1:${port}"] } } }`);

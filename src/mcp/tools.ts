@@ -11,10 +11,11 @@ import {
 } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import roundSchema from "../../docs/specs/round.schema.json" with { type: "json" };
+import revisionSchema from "../../docs/specs/round.v2.schema.json" with { type: "json" };
 import { isRecord } from "../cli/client.ts";
 import type { McpClientInfo, McpMeta } from "../cli/identity.ts";
 import { HubError } from "../errors.ts";
-import type { AnyAnswer, PendingStatus } from "../schema/types.ts";
+import type { AnyAnswer, PendingStatus, Review } from "../schema/types.ts";
 import { VERSION } from "../version.ts";
 
 /** How long `hermes_ask` and `hermes_wait` block without Tasks: under Codex's and Cursor's 60 s tool timeout. */
@@ -40,15 +41,19 @@ export const realTimers: Timers = {
   },
 };
 
-/** The caller's Round operations for one MCP request; every door maps onto the engine's five. */
+/** The caller's operations for one MCP request; every door maps onto the engine's own. */
 export interface McpDoor {
   /** submit; returns the Round id. */
   submit(round: Record<string, unknown>): Promise<string>;
+  /** submit a Revision (`POST /v1/revisions`); returns its Round id, Design Review and number. */
+  submitRevision(revision: Record<string, unknown>): Promise<{ round_id: string; design_review_id: string; revision: number }>;
   get(id: string): Promise<AnyAnswer | PendingStatus>;
   /** Holds until the Round ends or `signal` aborts, then returns what get returns. */
   wait(id: string, signal: AbortSignal): Promise<AnyAnswer | PendingStatus>;
   cancel(id: string): Promise<AnyAnswer>;
   inbox(): Promise<AnyAnswer[]>;
+  showReview(id: string): Promise<Review>;
+  closeReview(id: string): Promise<Review>;
 }
 
 /** The identity signals of one MCP request (agent-identity spec, steps 2 and 4). */
@@ -62,9 +67,12 @@ export interface McpCaller {
 /** Resolves the caller's door; called on every request, so identity is re-detected per call. */
 export type OpenDoor = (caller: McpCaller) => Promise<McpDoor>;
 
-/** `hermes_ask`'s input: the Round schema's `$defs` reachable from `Round`, so `$ref`s resolve from the root. */
-function askInputSchema(): Tool["inputSchema"] {
-  const defs: Record<string, unknown> = roundSchema.$defs;
+/**
+ * A tool's input: one property holding a whole document, with the schema's `$defs` reachable from
+ * `root` carried along, so `$ref`s resolve from the input schema's own root.
+ */
+function documentInputSchema(schema: { $defs: Record<string, unknown> }, root: string, property: string, description: string): Tool["inputSchema"] {
+  const defs = schema.$defs;
   const keep = new Set<string>();
   const visit = (node: unknown): void => {
     if (Array.isArray(node)) node.forEach(visit);
@@ -80,11 +88,11 @@ function askInputSchema(): Tool["inputSchema"] {
       }
     }
   };
-  visit({ $ref: "#/$defs/Round" });
+  visit({ $ref: `#/$defs/${root}` });
   return {
     type: "object",
-    properties: { round: { $ref: "#/$defs/Round", description: "A hermes.round/v1 document." } },
-    required: ["round"],
+    properties: { [property]: { $ref: `#/$defs/${root}`, description } },
+    required: [property],
     additionalProperties: false,
     $defs: Object.fromEntries([...keep].sort().map((name) => [name, defs[name]])),
   };
@@ -97,6 +105,13 @@ const roundIdInput: Tool["inputSchema"] = {
   additionalProperties: false,
 };
 
+const designReviewIdInput: Tool["inputSchema"] = {
+  type: "object",
+  properties: { design_review_id: { type: "string", description: "The Design Review id (dr_…) from hermes_review's Answer or pending result." } },
+  required: ["design_review_id"],
+  additionalProperties: false,
+};
+
 /**
  * The Hub Skill (`skill/hermes-hub/SKILL.md`) condensed for Claude Code, which learns Hermes only
  * from these (hub-skill spec). Each text stays under the 2 KiB Claude Code shows of a description.
@@ -105,16 +120,34 @@ export const INSTRUCTIONS = `Hermes Hub lets you ask the Human a decision and ge
 - When: a decision you cannot or should not make alone (a trade-off the Human owns, an approval before an irreversible or visible action, an ambiguous requirement). Look facts up yourself and put them in the Round's context. Batch every decision that can be made now into one Round. Never ask when HERMES_ADVISOR is set.
 - Waiting: hermes_ask waits for the Answer. Do nothing else on that decision until it returns, and never poll. If it returns status "pending", call hermes_wait with the round_id; it blocks again. Never resubmit: to change a pending Round, call hermes_ask with "supersedes": "<round_id>" in the Round. hermes_cancel drops a Round that no longer matters.
 - After resuming a session, or when unsure whether Answers arrived while you were away, call hermes_inbox once.
+- Designs: whenever the Human must look at rendered UI (layout, style, variants, flows), send a Revision with hermes_review, never hermes_ask; it waits like hermes_ask. hermes_review_show when you resume without the last Answer, hermes_review_close when the work is abandoned.
 - Reading the Answer: outcome answered (use questions.<id>.value), dismissed (the Human declined; do not ask the same again unchanged), redirected (do what message says instead), expired (policies locked every Question), cancelled (cancelled_by "agent" is you, and superseded_by names your newer Round; "human" means stop asking about it). set_by is human, policy or none (value null). suggested_by marks an Advisor's suggestion the Human sent unchanged; it is still the Human's decision. Always read the notes: they qualify or override values. For an approve Question with edited true, act on the returned proposal, not yours.`;
 
 export const TOOLS: Tool[] = [
   {
     name: "hermes_ask",
-    description: `Ask the Human a Round of Questions through Hermes Hub and wait for the Answer.
+    description: `Ask the Human a Round of Questions through Hermes Hub and wait for the Answer. For HTML/UI designs use hermes_review.
 Round (hermes.round/v1): title (plain, at most 120 characters), context (Markdown: why you ask and the facts you found), 1-20 questions. Kinds: single and multi (options, each with a stable id and a detail stating its consequence), text, approve (a proposal {format: text|command|json, value, editable}). Ids match ^[a-z0-9][a-z0-9_-]{0,63}$, are unique, and stay the same when you supersede. Always set recommended: a marker, never preselected. Unanswered Policy, on the Round or per Question: {"on_timeout":"wait"} (default) when only the Human may decide; {"on_timeout":"apply_recommended","after_seconds":N} when going ahead with the recommendation is safe; {"on_timeout":"cancel","after_seconds":N} when doing nothing is safe (N >= 10). Attachments are inline (markdown, diff, code, image, file, link): send excerpts, not whole files.
 Returns the Answer once the Human sends, dismisses or redirects the Round, or its policies end it. With MCP Tasks it returns a task that completes with the Answer: just wait for it. Otherwise it waits up to 50 s and may return {"status":"pending","round_id"}: then call hermes_wait with that round_id.
 Errors carry a code: invalid_round (fix the Round at each errors[].pointer), too_large (shrink the attachment at pointer below limit), flood_cap (wait for an existing Answer first), round_ended (the superseded Round already ended: collect it with hermes_wait), hub_unavailable (tell the Human to run hermes-hub start and hermes-hub doctor), advisor_cannot_ask (you are an Advisor run: never ask).`,
-    inputSchema: askInputSchema(),
+    inputSchema: documentInputSchema(roundSchema, "Round", "round", "A hermes.round/v1 document."),
+  },
+  {
+    name: "hermes_review",
+    description: `Ask the Human to review HTML/UI designs (one Revision of a Design Review) and wait for feedback. Use it whenever the Human must see rendered UI; never put designs in hermes_ask. revision (hermes.round/v2):
+- source: {path: an absolute path on this Mac to an .html file, a bundle folder or screenshots} or {url: http://localhost:PORT/…}
+- review_title: required on the first Revision
+- design_review_id: from an earlier Answer or hermes_review_show; omit it to start a new Design Review
+- context: what changed
+- variants: [{id,label}]
+- pages: [{id,label,states:[{id,label,target|targets:{variant:target}}]}], with targets relative to the source plus ?query/#hash; the first opens first
+- changed: [{page,state}], required from Rev 2 ([] = none)
+- carry: [{comment,disposition:resolved|declined|reply,note}] for comments you addressed
+- rubric: {scale:{min,max},criteria:[{id,label}]} on each Revision
+- source_ref; recommended (your variant); supersedes (your own pending round_id)
+
+Bundles use relative URLs (Vite base './'). Theme with prefers-color-scheme: the viewer's Light/Dark toggle drives it; nothing sets [data-theme] or .dark. Storage is memory-only and resets on every load. Returns like hermes_ask, an Answer with design {…}: act on every open comment. Errors: revision_pending (hermes_wait on its round_id, or supersede your own), source_unreachable, unsupported_source, too_large (path), invalid_round (pointer).`,
+    inputSchema: documentInputSchema(revisionSchema, "Revision", "revision", "A hermes.round/v2 document: one Revision."),
   },
   {
     name: "hermes_wait",
@@ -134,6 +167,18 @@ Errors carry a code: invalid_round (fix the Round at each errors[].pointer), too
       "List the Answers that arrived for you but were never picked up, oldest first; each counts as delivered once listed. Call it once after resuming a session, or when unsure whether Answers arrived while you were away. Never call it in a loop.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
+  {
+    name: "hermes_review_show",
+    description:
+      "The Design Review's status, pending Revision, verdicts and every open comment. Use it when you resume without the last Answer.",
+    inputSchema: designReviewIdInput,
+  },
+  {
+    name: "hermes_review_close",
+    description:
+      "End a Design Review without a verdict when the work is abandoned. Cancels its pending Revision; a no-op once Approved or Rejected.",
+    inputSchema: designReviewIdInput,
+  },
 ];
 
 const text = (s: string) => [{ type: "text" as const, text: s }];
@@ -142,15 +187,20 @@ function answerResult(answer: AnyAnswer): CallToolResult {
   return { content: text(JSON.stringify(answer)), structuredContent: { ...answer } };
 }
 
-function waitResult(id: string, state: AnyAnswer | PendingStatus): CallToolResult {
+/** `extra` names what a pending Revision belongs to (`design_review_id`, `revision`), so the Agent can show or close it. */
+function waitResult(id: string, state: AnyAnswer | PendingStatus, extra: Record<string, unknown> = {}): CallToolResult {
   if (!("status" in state)) return answerResult(state);
   const deadline = state.next_deadline ? ` (next deadline ${state.next_deadline})` : "";
   return {
     content: text(
       `Round ${id} is still pending${deadline}: the Human has not answered yet. Call hermes_wait with {"round_id":"${id}"} to keep waiting; do not resubmit the Round.`,
     ),
-    structuredContent: { status: "pending", round_id: id, next_deadline: state.next_deadline },
+    structuredContent: { status: "pending", round_id: id, ...extra, next_deadline: state.next_deadline },
   };
+}
+
+function reviewResult(review: Review): CallToolResult {
+  return { content: text(JSON.stringify(review)), structuredContent: { ...review } };
 }
 
 /** A tool error carries the shared code (transports spec, "Errors (every door)"). */
@@ -190,6 +240,12 @@ function roundIdArg(args: Record<string, unknown>): string {
   return id;
 }
 
+function designReviewIdArg(args: Record<string, unknown>): string {
+  const id = args.design_review_id;
+  if (typeof id !== "string" || id === "") throw new HubError("not_found", "design_review_id is required: pass the id hermes_review returned");
+  return id;
+}
+
 const TaskParams = z.looseObject({ taskId: z.string() });
 const AnyResult = z.looseObject({});
 
@@ -218,7 +274,7 @@ export function createMcpFactory(openDoor: OpenDoor, timers: Timers = realTimers
   }
 
   /** Waits at most WAIT_BOUND_MS, with a progress notification every PROGRESS_EVERY_MS when asked for. */
-  async function boundedWait(door: McpDoor, id: string, ctx: ServerContext): Promise<CallToolResult> {
+  async function boundedWait(door: McpDoor, id: string, ctx: ServerContext, extra: Record<string, unknown> = {}): Promise<CallToolResult> {
     const stop = new AbortController();
     const abort = () => stop.abort();
     ctx.mcpReq.signal.addEventListener("abort", abort);
@@ -240,7 +296,7 @@ export function createMcpFactory(openDoor: OpenDoor, timers: Timers = realTimers
       cancelTick = timers.after(PROGRESS_EVERY_MS, tick);
     }
     try {
-      return waitResult(id, await door.wait(id, stop.signal));
+      return waitResult(id, await door.wait(id, stop.signal), extra);
     } finally {
       cancelBound();
       cancelTick();
@@ -276,6 +332,21 @@ export function createMcpFactory(openDoor: OpenDoor, timers: Timers = realTimers
             if (declaresTasks(ctx)) return { resultType: "task", ...task(id, { status: "pending", next_deadline: null }) } as never;
             return await boundedWait(d, id, ctx);
           }
+          case "hermes_review": {
+            if (!isRecord(args.revision)) {
+              throw new HubError("invalid_round", "revision must be a hermes.round/v2 object", {
+                errors: [{ pointer: "", message: "revision is required and must be an object" }],
+              });
+            }
+            const { round_id, design_review_id, revision } = await d.submitRevision(args.revision);
+            // A Revision is a Round: the same Tasks and bounded-wait behaviour as hermes_ask (design-review spec: MCP).
+            if (declaresTasks(ctx)) return { resultType: "task", ...task(round_id, { status: "pending", next_deadline: null }) } as never;
+            return await boundedWait(d, round_id, ctx, { design_review_id, revision });
+          }
+          case "hermes_review_show":
+            return reviewResult(await d.showReview(designReviewIdArg(args)));
+          case "hermes_review_close":
+            return reviewResult(await d.closeReview(designReviewIdArg(args)));
           case "hermes_wait":
             return await boundedWait(d, roundIdArg(args), ctx);
           case "hermes_cancel":

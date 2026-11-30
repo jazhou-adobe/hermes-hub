@@ -82,7 +82,8 @@ async function hubLine(url: string, env: Record<string, string | undefined>): Pr
     const res = await fetch(`${url}/v1/hub`, { signal: AbortSignal.timeout(HUB_PROBE_MS) });
     const info: unknown = await res.json();
     const version = isRecord(info) && typeof info.version === "string" ? info.version : "unknown";
-    lines.push(`${url}: reachable, Hub ${version}`);
+    const schemas = isRecord(info) && Array.isArray(info.schemas) ? info.schemas.filter((s): s is string => typeof s === "string") : [];
+    lines.push(`${url}: reachable, Hub ${version}, schemas ${schemas.length ? schemas.join(", ") : "unknown"}`);
     if (version !== VERSION) lines.push(`WARN hermes-hub ${VERSION} != Hub ${version} · restart the Hub (hermes-hub restart)`);
   } catch (err) {
     const reason = err instanceof Error && err.name === "TimeoutError" ? "timed out" : "cannot connect";

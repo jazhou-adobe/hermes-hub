@@ -39,10 +39,13 @@ export function hubMcpHandler(engine: Engine, timers: Timers = realTimers): McpH
     const session = engine.sessionFor(engine.upsertSession(mcpSession(meta, clientInfo)).token);
     return {
       submit: async (round) => engine.submit(session, round, Buffer.byteLength(JSON.stringify(round))).round_id,
+      submitRevision: async (revision) => engine.submitRevision(session, revision, Buffer.byteLength(JSON.stringify(revision))),
       get: async (id) => engine.get(session, id),
       wait: (id, signal) => engine.wait(session, id, HUB_WAIT_SECONDS, signal),
       cancel: async (id) => engine.cancel(session, id),
       inbox: async () => engine.inbox(session, 50),
+      showReview: async (id) => engine.reviewOf(id),
+      closeReview: async (id) => engine.closeDesignReview(id),
     };
   }, timers);
   return createMcpHandler(factory, { legacy: "stateless", maxRequestBodySize: MAX_BODY_BYTES });

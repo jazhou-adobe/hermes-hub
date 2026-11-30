@@ -1,6 +1,6 @@
 ---
 name: hermes-hub
-description: Ask the Human a decision through Hermes Hub and get their Answer back. Use when you reach a decision you cannot or should not make alone (a trade-off the Human owns, an approval before a risky or visible action, an ambiguous requirement), after resuming a session that may have Answers waiting, or when a hermes-hub command fails.
+description: Ask the Human a decision through Hermes Hub and get their Answer back, or have them review a rendered UI design. Use when you reach a decision you cannot or should not make alone (a trade-off the Human owns, an approval before a risky or visible action, an ambiguous requirement), when the Human must look at HTML/UI designs or screenshots, after resuming a session that may have Answers waiting, or when a hermes-hub command fails.
 metadata:
   version: 0.2.0
 ---
@@ -129,9 +129,10 @@ picked up (`--format json` for one JSON document). The Hub keeps them until you 
   await-shell tool until it exits.
 - **VS Code Copilot:** run `{{hermes-hub}} ask …` in a background terminal (`isBackground: true`); VS
   Code tells you when it exits. Without that notice, run it in the foreground with no timeout.
-- **Claude Code:** use the `hermes_ask`, `hermes_wait`, `hermes_cancel` and `hermes_inbox` MCP
-  tools (the Human registers them with `{{hermes-hub}} setup claude`); their descriptions carry these
-  rules. Without them, run `{{hermes-hub}} ask …` with Bash `run_in_background: true`.
+- **Claude Code:** use the `hermes_ask`, `hermes_wait`, `hermes_cancel`, `hermes_inbox` and
+  `hermes_review*` MCP tools (the Human registers them with `{{hermes-hub}} setup claude`); their
+  descriptions carry these rules. Without them, run `{{hermes-hub}} ask …` with Bash
+  `run_in_background: true`.
 
 ## 5. Reading the Answer
 
@@ -172,7 +173,7 @@ Failures print `ERROR <code> <message> {details}` and exit non-zero:
 | 4 | `flood_cap` | Too many pending Rounds: wait for an existing Answer first (`oldest_round_id`), then ask. |
 | 4 | `round_ended` | The Round you superseded or cancelled already ended: collect it with `{{hermes-hub}} wait`. |
 | 4 | `idempotency_conflict` | Same `idempotency_key`, different body: use a new key. |
-| 4 | `not_found`, `unsupported_schema`, `advisor_cannot_ask` | Wrong round id (or another session's Round); a schema other than `hermes.round/v1`; you are an Advisor run (see §8). |
+| 4 | `not_found`, `unsupported_schema`, `advisor_cannot_ask` | Wrong round id (or another session's Round); a schema other than `hermes.round/v1`; you are an Advisor run (see §9). |
 | 5 | `unknown_session`, `forbidden` | Report it to the Human. |
 
 A `WARN …` line on stderr (an outdated Skill copy, a Hub on another version) never fails the
@@ -186,7 +187,37 @@ command: pass it on to the Human once.
 - `HERMES_HUB_URL` points `{{hermes-hub}}` at a Hub on a non-default address; set it only when the
   Human tells you to.
 
-## 8. Rules
+## 8. Design Reviews
+
+When the Human must **look at rendered UI** to decide (layout, style, variants, flows), send a
+**Revision** of a Design Review, never an `ask`. A plain Round with an image Attachment is only
+context for a non-visual decision.
+
+- **Submit** as a background job, with the same never-poll rules as `ask`:
+  `{{hermes-hub}} review submit /abs/path/page.html --title "Pricing" --label <label> --out answer.json`.
+  A bundle with pages, variants, a Rubric or Carries takes `--manifest m.json`; the next Revision
+  takes `--review <dr-id>` from the Answer.
+- **Change your pending Revision** with `--supersedes <round-id>`; never resubmit. On
+  `revision_pending`, `{{hermes-hub}} wait` on the Round it names.
+- `{{hermes-hub}} review show <dr-id>` when you resume without the last Answer, or after a
+  `design: null` Answer; `{{hermes-hub}} review close <dr-id>` when the work is abandoned.
+- **Rules:**
+  - Bundles use relative URLs (Vite `base: './'`, no absolute `assetPrefix`). Don't pin the HMR
+    host (`server.hmr.clientPort` or `host`).
+  - **Theme with `prefers-color-scheme`: the viewer's Light/Dark toggle drives it. Nothing sets
+    `[data-theme]` or `.dark` on your page. Storage is memory-only and resets on every load.** So
+    show states with `?query`/`#hash` targets, never with saved state.
+  - One page × state per target. A variant is a whole alternative, not a toggle inside a page.
+  - Carry every Comment you addressed, list `changed` (from Rev 2, `[]` if nothing changed), and
+    re-send the Rubric on each Revision.
+  - Act on every open Comment in the Answer's `design.comments`; `change: reopened` means your
+    fix didn't land.
+  - Use absolute paths, and keep secrets out of the folder you name: the Hub copies all of it.
+
+Every field, four examples, the Answer and the errors:
+[references/design-review.md](references/design-review.md). Read it before your first Revision.
+
+## 9. Rules
 
 - When `HERMES_ADVISOR` is set you are an Advisor run: never ask; the Hub refuses it anyway.
 - Reach the Hub only through the `{{hermes-hub}}` commands above (on Claude Code, the `hermes_*` MCP

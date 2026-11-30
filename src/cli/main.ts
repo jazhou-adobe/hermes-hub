@@ -41,7 +41,7 @@ const USAGE = `usage: bin/hermes-hub <command>   (run it by path; nothing is ins
   hermes-hub cancel <round-id> [identity]
   hermes-hub inbox [--format lines|json] [identity]
   hermes-hub watch [identity]
-  hermes-hub mcp [identity]          the stdio MCP shim (hermes_ask, hermes_wait, hermes_cancel, hermes_inbox)
+  hermes-hub mcp [identity]          the stdio MCP shim (hermes_ask, hermes_wait, hermes_cancel, hermes_inbox, hermes_review, hermes_review_show, hermes_review_close)
   hermes-hub skill install [dir] [--commit]           copy the Hub Skill into <git root>/.agents/skills/hermes-hub
   hermes-hub skill install --all <folder> [--commit]  the same for every git repository under <folder>
   hermes-hub skill update [--all]    refresh this project's copy, or every recorded copy
