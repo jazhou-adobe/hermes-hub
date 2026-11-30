@@ -837,21 +837,12 @@
   }
 }
 
-/* A Revision's design (design-review-viewer spec; R1 shows 1440 px scaled to the card). The iframe
-   keeps its own 1440 px layout width and is scaled down from its top-left corner. */
+/* The compact Revision card's body (command-center spec: Revisions in the Feed). The design frame below is the viewer's. */
 .hh-revision-body {
   display: flex;
   flex-direction: column;
   gap: var(--hh-space-4);
   padding: var(--hh-density-inset);
-}
-
-.hh-design-frame-wrap {
-  position: relative;
-  overflow: hidden;
-  border: var(--hh-border-width-thin) solid var(--hh-border);
-  border-radius: var(--hh-radius-md);
-  background: var(--hh-surface-shelf);
 }
 
 .hh-design-frame {
@@ -1077,11 +1068,116 @@
   padding-left: var(--hh-space-4);
 }
 
+/* A screenshot: scrolls vertically when taller than the stage. */
+.hh-viewer-frame-wrap[data-kind='image'] {
+  overflow-y: auto;
+}
+
+.hh-design-image {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+
+.hh-viewer-board {
+  grid-area: stage;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.hh-viewer-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--hh-density-gap);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hh-viewer-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-1);
+  min-height: 14rem;
+  padding: var(--hh-space-2);
+  border: var(--hh-border-width-thin) solid var(--hh-border);
+  border-radius: var(--hh-radius-md);
+}
+
+.hh-viewer-tile[aria-current='true'] {
+  border-color: var(--hh-accent);
+}
+
+/* A fixed height: Fit sizes the frame from the wrap, so a wrap that grew with its frame would never settle. */
+.hh-viewer-tile .hh-viewer-frame-wrap {
+  flex: none;
+  height: 12rem;
+  min-height: 0;
+  pointer-events: none;
+}
+
+.hh-viewer-tile-placeholder {
+  display: grid;
+  flex: 1;
+  place-items: center;
+}
+
+/* The whole tile is the Open-in-Rail target. */
+.hh-viewer-tile-open {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.hh-viewer-tile-open:focus-visible {
+  outline: var(--hh-focus-ring-width) solid var(--hh-ring);
+  outline-offset: var(--hh-focus-ring-offset);
+}
+
+.hh-viewer-history,
+.hh-viewer-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hh-viewer-history-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--hh-space-1) var(--hh-space-2);
+  margin: 0;
+}
+
+.hh-viewer-history-facts dd {
+  margin: 0;
+}
+
+/* Touch or narrow: the page × state list lives in the Pages sheet, so its column goes. */
+.hh-viewer[data-sheet='true'] {
+  grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+  grid-template-areas:
+    'head head'
+    'stage rail';
+}
+
+.hh-viewer-sheet .hh-viewer-scopes {
+  padding: 0;
+  border: 0;
+}
+
 @media (max-width: 64rem) {
-  .hh-viewer {
+  .hh-viewer,
+  .hh-viewer[data-sheet='true'] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
-    grid-template-areas: 'head' 'scopes' 'stage' 'rail';
+    grid-template-areas: 'head' 'stage' 'rail';
     height: auto;
   }
 
@@ -1105,4 +1201,64 @@
   .hh-standby *::after {
     animation: none !important;
   }
+}
+
+/* ==================== R5 slice: the compact Revision card and the Feed shelf (web/src/feed/RevisionRound.tsx, Shelf.tsx) ==================== */
+.hh-revision-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--hh-space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.hh-revision-facts,
+.hh-revision-chips,
+.hh-feed-shelf-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--hh-space-2) var(--hh-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hh-revision-facts {
+  font-family: var(--hh-type-mono-sm-family, inherit);
+  font-size: var(--hh-type-body-sm-size, inherit);
+}
+
+.hh-revision-chips {
+  gap: var(--hh-space-2);
+}
+
+.hh-revision-chip {
+  gap: var(--hh-space-2);
+  text-decoration: none;
+}
+
+.hh-revision-chip:hover {
+  border-color: var(--hh-accent);
+}
+
+/* Above the full Standby backdrop when the Feed holds only shelf entries. */
+.hh-feed-shelf {
+  position: relative;
+  z-index: 1;
+}
+
+.hh-feed-shelf-list {
+  flex-direction: column;
+}
+
+.hh-feed-shelf-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hh-space-2) var(--hh-space-3);
+}
+
+.hh-feed-shelf-title {
+  font-weight: var(--hh-type-label-weight);
 }

@@ -64,6 +64,11 @@ async function submitRevision(url: string, token: string, doc: unknown): Promise
   });
 }
 
+/** The latest Revision's first render, from the viewer's read: `/r/<token>/<entry>`. */
+async function frameOf(url: string, drId: string): Promise<string> {
+  return (await (await fetch(`${url}/cc/design-reviews/${drId}`)).json()).scopes[0].frames[0].src;
+}
+
 const cc = (url: string, path: string, body: unknown) =>
   fetch(`${url}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
@@ -83,7 +88,7 @@ describe("a Revision of one HTML file, end to end over HTTP", () => {
 
     // The frame serves the stored copy with the Storage shim first in <head>, in an opaque sandbox.
     writeFileSync(join(dir, "pricing.html"), "<p>edited after submit</p>");
-    const frame = await fetch(`${url}${feed[0].revision.frame}`);
+    const frame = await fetch(`${url}${await frameOf(url, submitted.design_review_id)}`);
     expect(frame.status).toBe(200);
     expect(frame.headers.get("content-security-policy")).toStartWith("sandbox allow-scripts ");
     expect(frame.headers.get("content-security-policy")).not.toContain("allow-same-origin");
@@ -144,8 +149,8 @@ describe("a Revision of one HTML file, end to end over HTTP", () => {
 describe("the /r/<token>/ sandbox (revision-contents spec §4)", () => {
   test("the design's own requests (Origin: null, cross-site) are served; other methods and unknown tokens are refused with the sandbox headers", async () => {
     const { url, dir, token } = await up();
-    await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" });
-    const frame: string = (await (await fetch(`${url}/cc/rounds`)).json()).rounds[0].revision.frame;
+    const submitted = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" })).json();
+    const frame = await frameOf(url, submitted.design_review_id);
 
     const fromFrame = await fetch(`${url}${frame}`, { headers: { Origin: "null", "Sec-Fetch-Site": "cross-site" } });
     expect(fromFrame.status).toBe(200);
@@ -264,7 +269,7 @@ describe("R2 · Design Review record: Revisions 2..n, supersede, show and close"
   test("Supersede keeps the Revision number, carries the Draft, and the old token stops serving", async () => {
     const { url, dir, token } = await up();
     const first = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "Pricing" })).json();
-    const oldToken: string = (await (await fetch(`${url}/cc/rounds`)).json()).rounds[0].revision.frame.split("/")[2];
+    const oldToken = (await frameOf(url, first.design_review_id)).split("/")[2];
     await fetch(`${url}/cc/rounds/${first.round_id}/draft`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ design: { overall: { verdict: "approve", note: "LGTM" } } }) });
 
     const res = await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: page(dir, "pricing.html", PAGE.replace("Pricing", "Pricing v2")) }, supersedes: first.round_id });

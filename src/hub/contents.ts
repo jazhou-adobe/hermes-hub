@@ -18,6 +18,8 @@ export interface StoredFile {
   sha256: string;
   bytes: number;
   content_type: string;
+  /** An image's pixel width read from its header (PNG, JPEG, GIF, WebP); null for anything else (design-review-viewer spec: Screenshots). */
+  width: number | null;
 }
 
 export interface Ingested {
@@ -172,7 +174,7 @@ export function ingest(source: { path: string } | { url: string }, limits: HubLi
     }
     const bytes = readBytes(real, source.path);
     const file = store(bytes, contents);
-    return { kind, source: real, files: [{ path: name, ...file, content_type: contentTypeFor(name) }], total_bytes: file.bytes, warnings: [] };
+    return { kind, source: real, files: [{ path: name, ...file, content_type: contentTypeFor(name), width: imageWidth(bytes, ext) }], total_bytes: file.bytes, warnings: [] };
   }
 
   // A folder: a bundle (at least one .html/.htm file) or screenshots (none).
@@ -188,7 +190,7 @@ export function ingest(source: { path: string } | { url: string }, limits: HubLi
     const bytes = readBytes(f.abs, source.path);
     const stored = store(bytes, contents);
     total_bytes += stored.bytes;
-    files.push({ path: f.relPath, ...stored, content_type: contentTypeFor(f.relPath) });
+    files.push({ path: f.relPath, ...stored, content_type: contentTypeFor(f.relPath), width: imageWidth(bytes, extname(f.relPath).toLowerCase()) });
   }
   return { kind: hasHtml ? "bundle" : "screenshots", source: real, files, total_bytes, warnings };
 }
@@ -199,6 +201,39 @@ function readBytes(abs: string, named: string): Uint8Array {
   } catch {
     throw new HubError("source_unreachable", `cannot read ${named}`, { pointer: "/source/path", source: named });
   }
+}
+
+/** The pixel width in an image's header, or null when it is not a PNG, JPEG, GIF or WebP or the header is unreadable. */
+export function imageWidth(b: Uint8Array, ext: string): number | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const has = (n: number) => b.byteLength >= n;
+  if (ext === ".png") return has(24) && v.getUint32(0) === 0x89504e47 ? v.getUint32(16) : null;
+  if (ext === ".gif") return has(10) && v.getUint32(0) === 0x47494638 ? v.getUint16(6, true) : null;
+  if (ext === ".webp") {
+    if (!has(30) || v.getUint32(0) !== 0x52494646 || v.getUint32(8) !== 0x57454250) return null;
+    const chunk = String.fromCharCode(b[12]!, b[13]!, b[14]!, b[15]!);
+    if (chunk === "VP8 ") return v.getUint16(26, true) & 0x3fff;
+    if (chunk === "VP8L") return 1 + (v.getUint16(21, true) & 0x3fff);
+    if (chunk === "VP8X") return 1 + (b[24]! | (b[25]! << 8) | (b[26]! << 16));
+    return null;
+  }
+  if (ext === ".jpg" || ext === ".jpeg") {
+    if (!has(4) || v.getUint16(0) !== 0xffd8) return null;
+    let i = 2;
+    while (i + 9 < b.byteLength) {
+      if (b[i] !== 0xff) return null;
+      const marker = b[i + 1]!;
+      if (marker === 0xff) {
+        i++; // fill byte
+        continue;
+      }
+      // SOF0–SOF15, except DHT (C4), JPG (C8) and DAC (CC): height at +5, width at +7.
+      if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return v.getUint16(i + 7);
+      i += 2 + v.getUint16(i + 2);
+    }
+    return null;
+  }
+  return null;
 }
 
 /** Writes `bytes` to `contents/tmp/<random>`, then renames it to its hash (or drops it if that exists). */

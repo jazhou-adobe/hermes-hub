@@ -368,4 +368,70 @@ describe("R5 · the viewer's read and the Human's Close review", () => {
     expect(v.comments.find((c: { id: string }) => c.id === "c1").status).toBe("open"); // the unsent Carry never applied
     expect((await fetch(`${url}/cc/design-reviews/dr_missing`)).status).toBe(404);
   });
+
+  test("the Design Reviews list, the Feed card's counts, and History with what was sent and what was not", async () => {
+    const { url, dir, token } = await up();
+    const site = bundle(dir);
+    const list = async () => (await (await fetch(`${url}/cc/design-reviews`)).json()).reviews;
+    const viewer = async (id: string) => (await fetch(`${url}/cc/design-reviews/${id}`)).json();
+
+    const rev1 = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: site }, review_title: "Site", pages: PAGES, variants: VARIANTS })).json();
+    const dr = rev1.design_review_id;
+    const card = (await (await fetch(`${url}/cc/rounds`)).json()).rounds[0].revision;
+    expect(card).toMatchObject({ source: expect.stringMatching(/site$/), open_comments: 0 });
+    expect(card.scopes.map((s: { page: string; state: string; state_label: string }) => `${s.page}/${s.state}`)).toEqual(["home/default", "pricing/monthly", "pricing/annual"]);
+    expect(card.frame).toBeUndefined(); // the compact card has no render (command-center spec)
+    expect(await list()).toMatchObject([{ design_review_id: dr, status: "in_review", latest_revision: 1, approved: 0, scope_count: 3, drafts: 0, pending: { round_id: rev1.round_id, callsign: expect.any(String) } }]);
+
+    // "N of M approved" counts the pending Revision's Round Draft; Drafts count the Comment Drafts.
+    await put(url, `/cc/rounds/${rev1.round_id}/draft`, { design: { scopes: [{ page: "home", state: "default", verdict: "approve" }], pick: { variant: "B" } } });
+    await put(url, `/cc/design-reviews/${dr}/comment-drafts`, { new: [{ page: "home", state: "default", variant: "A", text: "Tighter", viewport: 1440, theme: "light" }], resolve: [], reopen: [], withdraw: [] });
+    expect((await list())[0]).toMatchObject({ approved: 1, drafts: 1 });
+    expect((await viewer(dr)).history).toEqual([]);
+    expect((await post(url, `/cc/rounds/${rev1.round_id}/send`, { overall: { verdict: null, note: "Close" }, scopes: [{ page: "home", state: "default", verdict: "approve" }], pick: { variant: "B" } })).status).toBe(200);
+
+    // Rev 2 is dismissed with a Draft left in it: History keeps it as Not sent, newest first.
+    const other = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: site }, review_title: "Other" })).json();
+    const rev2 = await (await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: site }, design_review_id: dr, pages: PAGES, variants: VARIANTS, changed: [], carry: [{ comment: "c1", disposition: "resolved", note: "Done" }] })).json();
+    await put(url, `/cc/rounds/${rev2.round_id}/draft`, { design: { scopes: [{ page: "pricing", state: "monthly", verdict: "reject" }] } });
+    expect((await post(url, `/cc/rounds/${rev2.round_id}/dismiss`, { note: "Later" })).status).toBe(200);
+
+    const v = await viewer(dr);
+    expect(v.history.map((h: { n: number; answer: { outcome: string } }) => [h.n, h.answer.outcome])).toEqual([
+      [2, "dismissed"],
+      [1, "answered"],
+    ]);
+    expect(v.history[0]).toMatchObject({ round_id: rev2.round_id, answer: { note: "Later", design: null }, carry: [{ comment: "c1", disposition: "resolved" }], not_sent: { scopes: [{ page: "pricing", state: "monthly", verdict: "reject" }] } });
+    expect(v.history[1]).toMatchObject({ round_id: rev1.round_id, not_sent: null, carry: [], answer: { design: { overall: { verdict: null, note: "Close" }, pick: { variant: "B" } } } });
+    expect(v.comments.find((c: { id: string }) => c.id === "c1").status).toBe("open"); // the dismissed Revision's Carry never applied
+
+    // Most recent activity first: Rev 2's dismissal is newer than the other Design Review's arrival.
+    const rows = await list();
+    expect(rows.map((r: { design_review_id: string }) => r.design_review_id)).toEqual([dr, other.design_review_id]);
+    expect(rows[0]).toMatchObject({ status: "open", latest_revision: 2, approved: 1, open_comments: 1, drafts: 0, pending: null });
+  });
+
+  test("screenshots render as images with their pixel width", async () => {
+    const { url, dir, token } = await up();
+    const shots = join(dir, "shots");
+    mkdirSync(shots);
+    const u32 = (n: number) => [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
+    writeFileSync(join(shots, "home@2x.png"), new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...u32(2880), ...u32(1800), 8, 6, 0, 0, 0]));
+    // A JPEG with an APP0 segment before its SOF0: height 844, width 390.
+    writeFileSync(join(shots, "phone.jpg"), new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 4, 0, 0, 0xff, 0xc0, 0, 17, 8, 0x03, 0x4c, 0x01, 0x86, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]));
+    const rev = await (
+      await submitRevision(url, token, {
+        schema: "hermes.round/v2",
+        source: { path: shots },
+        review_title: "Shots",
+        pages: [{ id: "home", states: [{ id: "desktop", target: "home@2x.png" }, { id: "phone", target: "phone.jpg" }] }],
+      })
+    ).json();
+    const v = await (await fetch(`${url}/cc/design-reviews/${rev.design_review_id}`)).json();
+    expect(v.revision.source_kind).toBe("screenshots");
+    expect(v.scopes.map((s: { frames: { kind: string; width: number }[] }) => s.frames[0])).toMatchObject([
+      { kind: "image", width: 2880 },
+      { kind: "image", width: 390 },
+    ]);
+  });
 });

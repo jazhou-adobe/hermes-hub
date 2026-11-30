@@ -17,6 +17,7 @@ import type {
   Outcome,
   PendingStatus,
   QuestionValue,
+  PageDoc,
   Review,
   RevisionAnswer,
   RevisionDoc,
@@ -25,6 +26,7 @@ import type {
   RubricDoc,
   ScopeFeedback,
   ScopeRef,
+  StateDoc,
   ThreadEntryDoc,
   VariantDoc,
   Verdict,
@@ -41,12 +43,14 @@ import {
   validateRound,
   validationIssues,
   type CommentDraftsDoc,
+  type DesignDraftValue,
   type Draft,
   type RevisionSendInput,
   type SessionRequest,
 } from "../schema/validate.ts";
 import { contentsDir } from "../paths.ts";
 import { contentPath, contentsStats, ingest, sweepOrphans, type StoredFile } from "./contents.ts";
+import { approvedCount, draftCount } from "../schema/review-counts.ts";
 import { VERSION } from "../version.ts";
 import {
   buildPrompt,
@@ -118,7 +122,7 @@ interface DesignReviewRow {
   comment_drafts: string;
 }
 
-/** What the Command Center needs to show a Revision: its Design Review and the sandboxed frame. */
+/** What the Command Center needs to show a Revision on its compact Feed card (command-center spec: Revisions in the Feed). */
 export interface RevisionView {
   design_review_id: string;
   /** The Revision number, from 1. */
@@ -127,27 +131,75 @@ export interface RevisionView {
   title: string;
   status: "in_review" | "open" | "approved" | "rejected" | "closed";
   source_kind: string;
-  /** `/r/<token>/<entry>`: the first page × state's render, or null once it no longer serves. */
-  frame: string | null;
+  /** The absolute path the Hub read. */
+  source: string;
+  /** This Revision's page × states with their persisted Verdicts: the card's chips and "N of M approved". */
+  scopes: ScopeSummary[];
+  /** Open Comments on the Design Review. */
+  open_comments: number;
   warnings: RevisionWarning[];
   comment_drafts: CommentDraftsDoc;
   /** Whether this is the Design Review's latest Revision (its `/rounds/<id>` opens the viewer). */
   latest: boolean;
 }
 
-/** One page × state as the viewer shows it (design-review-viewer spec: Layout: Rail). */
-export interface ViewerScope {
+/** One page × state of a Revision with its persisted Verdict. */
+export interface ScopeSummary {
   page: string;
   page_label: string;
   state: string;
   state_label: string;
-  /** One render per declared variant (`variant: null` without variants); `src` is null once Contents no longer serve. */
-  frames: { variant: string | null; src: string | null }[];
   /** The persisted Verdict, as of the last Send. */
   verdict: Verdict;
   verdict_revision: number | null;
-  /** Listed in the latest Revision's `changed[]`. */
+  /** Listed in the Revision's `changed[]`. */
   changed: boolean;
+}
+
+/** One render of a page × state: a framed page, or a screenshot shown as a plain image. */
+export interface ViewerFrame {
+  /** The variant id, or null without variants. */
+  variant: string | null;
+  /** `/r/<token>/<target>`, or null once Contents no longer serve it. */
+  src: string | null;
+  kind: "html" | "image";
+  /** An image's pixel width when the Hub could read it (the viewer offers the nearest preset). */
+  width: number | null;
+}
+
+/** One page × state as the viewer shows it (design-review-viewer spec: Layout: Rail). */
+export interface ViewerScope extends ScopeSummary {
+  /** One render per declared variant (`variant: null` without variants). */
+  frames: ViewerFrame[];
+}
+
+/** One ended Revision on the viewer's History tab (design-review-viewer spec: History); no render. */
+export interface HistoryEntry {
+  round_id: string;
+  n: number;
+  /** The Answer as delivered: Outcome, note or redirect message, and the design feedback when sent. */
+  answer: RevisionAnswer;
+  /** The Agent's Carries on this Revision: applied when it was answered, dropped otherwise. */
+  carry: CarryEntryDoc[];
+  /** Verdicts, Pick and scores left in the Round Draft when it ended without Send ("Not sent"). */
+  not_sent: DesignDraftValue | null;
+}
+
+/** `GET /cc/design-reviews`: one row of the Design Reviews page (design-review-viewer spec: Routes). */
+export interface ReviewListEntry {
+  design_review_id: string;
+  title: string;
+  status: Review["status"];
+  latest_revision: number;
+  /** "N of M approved", counting the pending Revision's Round Draft Verdicts. */
+  approved: number;
+  scope_count: number;
+  open_comments: number;
+  /** The Human's unsent Comment Drafts. */
+  drafts: number;
+  pending: { round_id: string; callsign: string } | null;
+  /** The latest of the record's update, a Revision's arrival and a Revision's end. */
+  activity_at: string;
 }
 
 /** `GET /cc/design-reviews/:id`: everything the viewer at `/reviews/<id>` shows (design-review-viewer spec). */
@@ -178,6 +230,8 @@ export interface ReviewViewerView {
   comment_drafts: CommentDraftsDoc;
   /** The Pending Revision's Round (its Round Draft holds Verdicts, Pick and scores); null when none. */
   pending: FeedRoundView | null;
+  /** Every Revision that has ended, newest first. */
+  history: HistoryEntry[];
 }
 
 interface AdvisorRunRow {
@@ -369,13 +423,6 @@ function validateChanged(changed: unknown[] | undefined, scopesNow: readonly Sco
 function revisionScopes(doc: RevisionDoc): ScopeRef[] {
   if (!doc.pages?.length) return DEFAULT_SCOPES.slice();
   return doc.pages.flatMap((p) => p.states.map((s) => ({ page: p.id, state: s.id })));
-}
-
-/** The first page × state's render: the viewer opens here, and the Feed card frames it (R1 default). */
-function firstTarget(doc: RevisionDoc): string | undefined {
-  const state = doc.pages?.[0]?.states[0];
-  if (!state) return undefined;
-  return state.target ?? Object.values(state.targets ?? {})[0];
 }
 
 /** `scale.min < scale.max`, and every `labels` key within the scale (design-review spec: Hub checks). */
@@ -858,8 +905,8 @@ export class Engine {
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(id, design_review_id, revisionN, JSON.stringify(docToStore), stored.kind, stored.source, newToken(), JSON.stringify(warnings), stored.total_bytes, stored.files.length);
-      const insertFile = this.db.query("INSERT INTO revision_files (round_id, path, sha256, bytes, content_type) VALUES (?, ?, ?, ?, ?)");
-      for (const f of stored.files) insertFile.run(id, f.path, f.sha256, f.bytes, f.content_type);
+      const insertFile = this.db.query("INSERT INTO revision_files (round_id, path, sha256, bytes, content_type, width) VALUES (?, ?, ?, ?, ?, ?)");
+      for (const f of stored.files) insertFile.run(id, f.path, f.sha256, f.bytes, f.content_type, f.width);
       events.push(
         rev.supersedes !== undefined
           ? { type: "round.superseded", replaces: rev.supersedes, view: this.view(id)! }
@@ -876,7 +923,7 @@ export class Engine {
    * unknown token or path, pruned Contents, or a Revision that is no longer its Design Review's latest
    * (a later Revision number, or a same-numbered one that superseded it).
    */
-  revisionFile(token: string, path: string): { file: string; content_type: string } | null {
+  revisionFile(token: string, path: string): { file: string; content_type: string; width: number | null } | null {
     const rev = this.db.query<RevisionRow & { rowid: number }, [string]>("SELECT *, rowid FROM revisions WHERE token = ?").get(token);
     if (!rev || rev.pruned_at !== null) return null;
     const newer = this.db
@@ -885,9 +932,11 @@ export class Engine {
     if (newer) return null;
     const lookup = path === "" || path.endsWith("/") ? `${path}index.html` : path;
     const file = this.db
-      .query<{ sha256: string; content_type: string }, [string, string]>("SELECT sha256, content_type FROM revision_files WHERE round_id = ? AND path = ?")
+      .query<{ sha256: string; content_type: string; width: number | null }, [string, string]>(
+        "SELECT sha256, content_type, width FROM revision_files WHERE round_id = ? AND path = ?",
+      )
       .get(rev.round_id, lookup);
-    return file ? { file: contentPath(this.contents, file.sha256), content_type: file.content_type } : null;
+    return file ? { file: contentPath(this.contents, file.sha256), content_type: file.content_type, width: file.width } : null;
   }
 
   /** `review show` / `GET /v1/design-reviews/:id` (design-review spec: the REVIEW document). */
@@ -927,37 +976,21 @@ export class Engine {
     return this.reviewOf(drId);
   }
 
-  /** The viewer's one read (`GET /cc/design-reviews/:id`): the latest Revision, its renders, every thread and the Drafts. */
+  /** The viewer's one read (`GET /cc/design-reviews/:id`): the latest Revision, its renders, every thread, the Drafts and History. */
   reviewViewer(drId: string): ReviewViewerView {
     const dr = this.designReviewRow(drId);
-    const rev = this.db.query<RevisionRow, [string]>("SELECT * FROM revisions WHERE design_review_id = ? ORDER BY rowid DESC LIMIT 1").get(drId)!;
+    const rev = this.latestRevisionRow(drId);
     const doc: RevisionDoc = JSON.parse(rev.document);
     const pending = this.pendingRevisionOf(drId);
-    const changed = new Set((doc.changed ?? []).map((c) => `${c.page}/${c.state}`));
     const variants = doc.variants ?? [];
-    const pages = doc.pages?.length
-      ? doc.pages
-      : [{ id: DEFAULT_SCOPES[0]!.page, label: "Design", states: [{ id: DEFAULT_SCOPES[0]!.state, label: "Default" }] }];
-    const scopes: ViewerScope[] = pages.flatMap((page) =>
-      page.states.map((state) => {
-        const row = this.scopeRow(drId, page.id, state.id);
-        const frames = !doc.pages?.length
-          ? [{ variant: null, src: this.defaultFrame(rev) }]
-          : state.targets
-            ? variants.filter((v) => state.targets![v.id] !== undefined).map((v) => ({ variant: v.id, src: this.frameUrl(rev, state.targets![v.id]!) }))
-            : [{ variant: null, src: state.target === undefined ? null : this.frameUrl(rev, state.target) }];
-        return {
-          page: page.id,
-          page_label: page.label ?? page.id,
-          state: state.id,
-          state_label: state.label ?? state.id,
-          frames,
-          verdict: row?.verdict ?? null,
-          verdict_revision: row?.verdict_revision ?? null,
-          changed: changed.has(`${page.id}/${state.id}`),
-        };
-      }),
-    );
+    const scopes: ViewerScope[] = this.scopeSummaries(drId, doc).map(({ declared, ...summary }) => ({
+      ...summary,
+      frames: !declared
+        ? [this.defaultFrame(rev)]
+        : declared.targets
+          ? variants.filter((v) => declared.targets![v.id] !== undefined).map((v) => this.frame(rev, declared.targets![v.id]!, v.id))
+          : [declared.target === undefined ? { variant: null, src: null, kind: "html", width: null } : this.frame(rev, declared.target, null)],
+    }));
     const comments = this.commentDocs(drId, false);
     const known = new Set(scopes.map((s) => `${s.page}/${s.state}`));
     const removed = new Map<string, ScopeRef>();
@@ -987,22 +1020,115 @@ export class Engine {
       comments,
       comment_drafts: JSON.parse(dr.comment_drafts),
       pending: pending ? this.view(pending.round_id) : null,
+      history: this.reviewHistory(drId),
     };
   }
 
-  /** `/r/<token>/<target>` (query and hash kept), or null when the file no longer serves. */
-  private frameUrl(rev: RevisionRow, target: string): string | null {
+  /** `GET /cc/design-reviews`: every Design Review, most recent activity first (design-review-viewer spec: Routes). */
+  reviewList(): ReviewListEntry[] {
+    const callsigns = this.callsigns();
+    const rows = this.db
+      .query<DesignReviewRow & { activity_at: string }, []>(
+        `SELECT dr.*, max(dr.updated_at, coalesce(max(r.received_at), ''), coalesce(max(r.decided_at), '')) AS activity_at
+         FROM design_reviews dr JOIN revisions rv ON rv.design_review_id = dr.id JOIN rounds r ON r.id = rv.round_id
+         GROUP BY dr.id ORDER BY activity_at DESC, dr.rowid DESC`,
+      )
+      .all();
+    return rows.map((dr) => {
+      const rev = this.latestRevisionRow(dr.id);
+      const scopes = this.scopeSummaries(dr.id, JSON.parse(rev.document));
+      const pending = this.pendingRevisionOf(dr.id);
+      const drafts = new Map<string, Verdict>();
+      if (pending) {
+        for (const s of parseDraft(this.row(pending.round_id)!.draft)?.design?.scopes ?? []) {
+          if (s.verdict !== undefined) drafts.set(`${s.page}/${s.state}`, s.verdict);
+        }
+      }
+      return {
+        design_review_id: dr.id,
+        title: dr.title,
+        status: dr.status,
+        latest_revision: rev.n,
+        approved: approvedCount(scopes, drafts, pending !== null, rev.n),
+        scope_count: scopes.length,
+        open_comments: this.openCommentCount(dr.id),
+        drafts: draftCount(JSON.parse(dr.comment_drafts)),
+        pending: pending ? { round_id: pending.round_id, callsign: callsigns.get(pending.session_id) ?? pending.session_id } : null,
+        activity_at: dr.activity_at,
+      };
+    });
+  }
+
+  /** Every ended Revision, newest first: its Answer, its Carries and any Round Draft left unsent. */
+  private reviewHistory(drId: string): HistoryEntry[] {
+    return this.db
+      .query<{ round_id: string; n: number; document: string; answer: string; draft: string | null }, [string]>(
+        `SELECT rv.round_id, rv.n, rv.document, r.answer, r.draft FROM revisions rv JOIN rounds r ON r.id = rv.round_id
+         WHERE rv.design_review_id = ? AND r.status != 'pending' AND r.answer IS NOT NULL ORDER BY rv.rowid DESC`,
+      )
+      .all(drId)
+      .map((r) => {
+        const answer: RevisionAnswer = JSON.parse(r.answer);
+        const doc: RevisionDoc = JSON.parse(r.document);
+        return {
+          round_id: r.round_id,
+          n: r.n,
+          answer,
+          carry: doc.carry ?? [],
+          not_sent: answer.outcome === "answered" ? null : (parseDraft(r.draft)?.design ?? null),
+        };
+      });
+  }
+
+  /** A Revision's page × states with their persisted Verdicts, in `pages[]` order; `declared` is null without `pages[]`. */
+  private scopeSummaries(drId: string, doc: RevisionDoc): (ScopeSummary & { declared: StateDoc | null })[] {
+    const changed = new Set((doc.changed ?? []).map((c) => `${c.page}/${c.state}`));
+    const pages: { id: string; label: string; states: { declared: StateDoc | null; id: string; label: string }[] }[] = doc.pages?.length
+      ? doc.pages.map((p: PageDoc) => ({ id: p.id, label: p.label ?? p.id, states: p.states.map((s) => ({ declared: s, id: s.id, label: s.label ?? s.id })) }))
+      : [{ id: DEFAULT_SCOPES[0]!.page, label: "Design", states: [{ declared: null, id: DEFAULT_SCOPES[0]!.state, label: "Default" }] }];
+    return pages.flatMap((page) =>
+      page.states.map((state) => {
+        const row = this.scopeRow(drId, page.id, state.id);
+        return {
+          page: page.id,
+          page_label: page.label,
+          state: state.id,
+          state_label: state.label,
+          verdict: row?.verdict ?? null,
+          verdict_revision: row?.verdict_revision ?? null,
+          changed: changed.has(`${page.id}/${state.id}`),
+          declared: state.declared,
+        };
+      }),
+    );
+  }
+
+  /** One target's render: its `/r/<token>/` URL (query and hash kept) while it serves, and whether it is an image. */
+  private frame(rev: RevisionRow, target: string, variant: string | null): ViewerFrame {
     const path = targetPath(target);
-    if (!this.revisionFile(rev.token, path)) return null;
-    return `/r/${rev.token}/${path.split("/").map(encodeURIComponent).join("/")}${target.slice(path.length)}`;
+    const file = this.revisionFile(rev.token, path);
+    return {
+      variant,
+      src: file ? `/r/${rev.token}/${path.split("/").map(encodeURIComponent).join("/")}${target.slice(path.length)}` : null,
+      kind: file?.content_type.startsWith("image/") && !file.content_type.startsWith("image/svg") ? "image" : "html",
+      width: file?.width ?? null,
+    };
   }
 
   /** With `pages[]` left out: the one stored file, or a bundle's `index.html`. */
-  private defaultFrame(rev: RevisionRow): string | null {
+  private defaultFrame(rev: RevisionRow): ViewerFrame {
     const entry = this.db
       .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
       .get(rev.round_id);
-    return entry ? this.frameUrl(rev, entry.path) : null;
+    return entry ? this.frame(rev, entry.path, null) : { variant: null, src: null, kind: "html", width: null };
+  }
+
+  private latestRevisionRow(drId: string): RevisionRow {
+    return this.db.query<RevisionRow, [string]>("SELECT * FROM revisions WHERE design_review_id = ? ORDER BY rowid DESC LIMIT 1").get(drId)!;
+  }
+
+  private openCommentCount(drId: string): number {
+    return this.db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM comments WHERE design_review_id = ? AND status = 'open'").get(drId)!.n;
   }
 
   private designReviewRow(id: string): DesignReviewRow {
@@ -2013,11 +2139,7 @@ export class Engine {
   private revisionView(roundId: string): RevisionView | null {
     const rev = this.revisionRow(roundId);
     if (!rev) return null;
-    const dr = this.db.query<{ title: string; status: RevisionView["status"]; comment_drafts: string }, [string]>("SELECT title, status, comment_drafts FROM design_reviews WHERE id = ?").get(rev.design_review_id)!;
-    const doc: RevisionDoc = JSON.parse(rev.document);
-    const target = firstTarget(doc);
-    // pages[] declared: the first page × state's render; left out: the one stored file, or a bundle's index.html.
-    const frame = target !== undefined ? this.frameUrl(rev, target) : this.defaultFrame(rev);
+    const dr = this.designReviewRow(rev.design_review_id);
     const newer = this.db
       .query<{ n: number }, [string, string]>(
         "SELECT count(*) AS n FROM revisions WHERE design_review_id = ? AND rowid > (SELECT rowid FROM revisions WHERE round_id = ?)",
@@ -2029,7 +2151,9 @@ export class Engine {
       title: dr.title,
       status: dr.status,
       source_kind: rev.source_kind,
-      frame,
+      source: rev.source,
+      scopes: this.scopeSummaries(rev.design_review_id, JSON.parse(rev.document)).map(({ declared: _declared, ...s }) => s),
+      open_comments: this.openCommentCount(rev.design_review_id),
       warnings: JSON.parse(rev.warnings),
       comment_drafts: JSON.parse(dr.comment_drafts),
       latest: newer === 0,

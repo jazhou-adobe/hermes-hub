@@ -50,6 +50,11 @@ async function submitRevision(url: string, token: string, doc: unknown): Promise
   });
 }
 
+/** The latest Revision's first render, from the viewer's read: `/r/<token>/<entry>`. */
+async function frameOf(url: string, drId: string): Promise<string> {
+  return (await (await fetch(`${url}/cc/design-reviews/${drId}`)).json()).scopes[0].frames[0].src;
+}
+
 describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () => {
   test("a bundle folder is walked, stored and served, with the root_relative_urls warning", async () => {
     const { url, dir, token } = await up();
@@ -67,7 +72,7 @@ describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () 
     const feed = (await (await fetch(`${url}/cc/rounds`)).json()).rounds;
     expect(feed[0].revision.source_kind).toBe("bundle");
     expect(feed[0].revision.warnings).toEqual(submitted.warnings);
-    const frame: string = feed[0].revision.frame;
+    const frame = await frameOf(url, submitted.design_review_id);
     expect(frame).toEndWith("index.html");
     const page = await fetch(`${url}${frame}`);
     expect(await page.text()).toContain('<link rel=stylesheet href="assets/style.css">');
@@ -133,7 +138,7 @@ describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () 
     const ok = await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: bundle }, review_title: "T" });
     const submitted = await ok.json();
     expect(submitted.status).toBe("pending");
-    const frame: string = (await (await fetch(`${url}/cc/rounds`)).json()).rounds[0].revision.frame;
+    const frame = await frameOf(url, submitted.design_review_id);
     const font = await fetch(`${url}/r/${frame.split("/")[2]}/shared/font.woff2`);
     expect(await font.text()).toBe("FONT"); // stored under the symlink's own path
     const gitConfig = await fetch(`${url}/r/${frame.split("/")[2]}/.git/config`);
@@ -177,7 +182,7 @@ describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () 
     await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: bundle1 }, review_title: "One" });
     await submitRevision(url, token, { schema: "hermes.round/v2", source: { path: bundle2 }, review_title: "Two" });
     const feed = (await (await fetch(`${url}/cc/rounds`)).json()).rounds;
-    const tokens = feed.map((r: { revision: { frame: string } }) => r.revision.frame.split("/")[2]);
+    const tokens = await Promise.all(feed.map(async (r: { revision: { design_review_id: string } }) => (await frameOf(url, r.revision.design_review_id)).split("/")[2]));
     const files = [await (await fetch(`${url}/r/${tokens[0]}/index.html`)).text(), await (await fetch(`${url}/r/${tokens[1]}/index.html`)).text()];
     expect(files[0]).toBe(files[1]);
     const settings = await (await fetch(`${url}/cc/config`)).json();
@@ -217,7 +222,7 @@ describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () 
     const result = engine.prune();
     expect(result.revisions_pruned).toBe(1); // only Rev 1: not the latest, no Approve
     expect(result.bytes_unlinked).toBeGreaterThan(0);
-    expect(engine.roundDetail(rev1.round_id).view.revision?.frame).toBeNull(); // pruned: /r/<token>/ no longer serves it
+    expect(db.query<{ pruned_at: string | null }, [string]>("SELECT pruned_at FROM revisions WHERE round_id = ?").get(rev1.round_id)!.pruned_at).not.toBeNull();
     expect(engine.storage().contents_files).toBe(2); // one.html's bytes are gone from the live folder
 
     db.close();

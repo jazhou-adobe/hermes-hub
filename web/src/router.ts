@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 
-/** A tiny History-API router for the Command Center routes: /, /rounds/:id, /reviews/:id, /log, /agents, /settings. */
+/** A tiny History-API router for the Command Center routes: /, /rounds/:id, /reviews, /reviews/:id, /log, /agents, /settings. */
 export type Route =
   | { name: "feed" }
   | { name: "round"; id: string }
+  | { name: "reviews" }
   | { name: "review"; id: string }
   | { name: "log" }
   | { name: "agents" }
@@ -21,6 +22,7 @@ export function parseRoute(path: string): Route {
   if (p === "/log") return { name: "log" };
   if (p === "/agents") return { name: "agents" };
   if (p === "/settings") return { name: "settings" };
+  if (p === "/reviews") return { name: "reviews" };
   const round = /^\/rounds\/([^/]+)$/.exec(p);
   if (round) return { name: "round", id: decodeURIComponent(round[1]!) };
   const review = /^\/reviews\/([^/]+)$/.exec(p);

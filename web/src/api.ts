@@ -1,5 +1,5 @@
 import type { AdvisorConfig, AutoAskRule, BackupSettings, HubLimits, LogLevel } from "../../src/config.ts";
-import type { AdvisorRunView, AgentView, ConfigStatus, FeedRoundView, LogEntry, LogFilter, ReviewViewerView, RoundDetail, StorageInfo } from "../../src/hub/engine.ts";
+import type { AdvisorRunView, AgentView, ConfigStatus, FeedRoundView, LogEntry, LogFilter, ReviewListEntry, ReviewViewerView, RoundDetail, StorageInfo } from "../../src/hub/engine.ts";
 import type { CommentDraftsDoc, Draft, DismissInput, RedirectInput, RevisionSendInput, SendInput } from "../../src/schema/validate.ts";
 import type { HubSettings } from "../../src/settings.ts";
 
@@ -72,6 +72,8 @@ export const removeFromFeed = (id: string): Promise<void> => post(`/cc/rounds/${
 /** The Design Review viewer (design-review-viewer spec). */
 export const reviewViewer = (id: string): Promise<ReviewViewerView> => getJson(`/cc/design-reviews/${encodeURIComponent(id)}`);
 export const closeReview = (id: string): Promise<void> => post(`/cc/design-reviews/${encodeURIComponent(id)}/close`, undefined);
+/** The Design Reviews page and the Feed shelf (design-review-viewer spec: Routes, Drafts). */
+export const reviewList = async (): Promise<ReviewListEntry[]> => (await getJson<{ reviews: ReviewListEntry[] }>("/cc/design-reviews")).reviews;
 export async function saveCommentDrafts(id: string, drafts: CommentDraftsDoc): Promise<void> {
   const res = await fetch(`/cc/design-reviews/${encodeURIComponent(id)}/comment-drafts`, {
     method: "PUT",

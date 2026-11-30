@@ -7,6 +7,7 @@ import { clearJump, reconnectNow, useNow, useStore } from "../store.ts";
 import { isTextField, KeyList } from "../keys.tsx";
 import { Callsign, EndedRound, PendingRound, type RoundHandle } from "./Round.tsx";
 import { RevisionRound } from "./RevisionRound.tsx";
+import { Shelf } from "./Shelf.tsx";
 import { Standby } from "./Standby.tsx";
 
 interface Filters {
@@ -59,7 +60,8 @@ function useInView(ids: string[], listRef: RefObject<HTMLOListElement | null>): 
 
 function IndexEntry({ view, inView, offline, now }: { view: FeedRoundView; inView: boolean; offline: boolean; now: number }) {
   const pending = view.status === "pending";
-  const next = nextDeadline(view);
+  // A Revision only waits: no Lock timer, no Lock soon (command-center spec: Revisions in the Feed).
+  const next = view.revision ? null : nextDeadline(view);
   const left = next === null ? null : next - now;
   const locked = Object.keys(view.locks).length;
   const answer = view.answer as Answer | null;
@@ -80,7 +82,7 @@ function IndexEntry({ view, inView, offline, now }: { view: FeedRoundView; inVie
         <span className="hh-feed-index-meta">
           {pending ? (
             <span className="hh-mono-sm">
-              {left === null ? "No deadline · keeps waiting" : `${countdown(left)} to next Lock`}
+              {view.revision ? "Design Review · waits for you" : left === null ? "No deadline · keeps waiting" : `${countdown(left)} to next Lock`}
               {offline ? " (estimated) · Stale" : ""}
             </span>
           ) : (
@@ -282,7 +284,10 @@ export function Feed() {
           <span className="hh-skeleton" data-shape="strip"></span>
         </div>
       ) : rounds.length === 0 ? (
-        <Standby compact={false} />
+        <>
+          <Standby compact={false} />
+          <Shelf />
+        </>
       ) : (
         <div className="hh-feed">
           <aside className="hh-feed-index hh-panel" data-density="compact" aria-labelledby="index-h">
@@ -367,6 +372,7 @@ export function Feed() {
                 ),
               )}
             </ol>
+            <Shelf />
           </div>
         </div>
       )}

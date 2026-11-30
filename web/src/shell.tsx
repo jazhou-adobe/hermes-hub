@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Agents } from "./agents/Agents.tsx";
 import { RoundDetailPage } from "./detail/RoundDetail.tsx";
 import { ReviewViewer } from "./review/Viewer.tsx";
+import { Reviews } from "./review/Reviews.tsx";
 import { Feed } from "./feed/Feed.tsx";
 import { hhmm, plural } from "./format.ts";
 import { Icon, type IconName } from "./icons.tsx";
@@ -93,6 +94,7 @@ const TITLES: Record<string, string> = {
   feed: "Feed",
   round: "Round detail",
   review: "Design Review",
+  reviews: "Design Reviews",
   log: "Answered log",
   agents: "Agents",
   settings: "Settings",
@@ -106,6 +108,7 @@ export function App() {
   const route = parseRoute(usePath());
   const pending = useStore((s) => s.rounds.filter((r) => r.status === "pending").length);
   const inFeed = useStore((s) => s.rounds.length);
+  const inReview = useStore((s) => s.rounds.filter((r) => r.status === "pending" && r.revision !== null).length);
   const agents = useStore((s) => s.agents.length);
   const theme = useStore((s) => s.settings.theme);
   const palette = useStore((s) => s.settings.palette);
@@ -217,6 +220,13 @@ export function App() {
               <span className="hh-visually-hidden"> pending</span>
             </span>
           </NavLink>
+          <NavLink to="/reviews" icon="image" current={route.name === "reviews" || route.name === "review"}>
+            Design Reviews
+            <span className="hh-side-nav-count">
+              {inReview}
+              <span className="hh-visually-hidden"> in review</span>
+            </span>
+          </NavLink>
           <NavLink to="/log" icon="check" current={route.name === "log"}>
             Answered log
           </NavLink>
@@ -236,6 +246,8 @@ export function App() {
             <Feed />
           ) : route.name === "round" ? (
             <RoundDetailPage key={route.id} id={route.id} />
+          ) : route.name === "reviews" ? (
+            <Reviews />
           ) : route.name === "review" ? (
             <ReviewViewer key={route.id} id={route.id} />
           ) : route.name === "log" ? (

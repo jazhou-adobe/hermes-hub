@@ -8,6 +8,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 import type AxeCore from "axe-core";
 import puppeteer, { type Browser, type Frame, type Page } from "puppeteer-core";
 import { migrate } from "../../src/db/db.ts";
@@ -44,6 +45,37 @@ async function designFrame(page: Page, suffix: string): Promise<Frame> {
     await Bun.sleep(100);
   }
   throw new Error(`no frame ending ${suffix}`);
+}
+
+/** A plain white RGB PNG of the given size, for a screenshots Design Review. */
+function png(width: number, height: number): Uint8Array {
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc = (bytes: Uint8Array) => {
+    let c = 0xffffffff;
+    for (const b of bytes) c = crcTable[(c ^ b) & 0xff]! ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type: string, data: Uint8Array) => {
+    const body = new Uint8Array([...new TextEncoder().encode(type), ...data]);
+    const out = new DataView(new ArrayBuffer(12 + data.length));
+    out.setUint32(0, data.length);
+    new Uint8Array(out.buffer).set(body, 4);
+    out.setUint32(8 + data.length, crc(body));
+    return new Uint8Array(out.buffer);
+  };
+  const ihdr = new DataView(new ArrayBuffer(13));
+  ihdr.setUint32(0, width);
+  ihdr.setUint32(4, height);
+  ihdr.setUint8(8, 8);
+  ihdr.setUint8(9, 2);
+  const raw = new Uint8Array(height * (1 + width * 3)).fill(255);
+  for (let y = 0; y < height; y++) raw[y * (1 + width * 3)] = 0;
+  const parts = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", new Uint8Array(ihdr.buffer)), chunk("IDAT", deflateSync(raw)), chunk("IEND", new Uint8Array())];
+  return new Uint8Array(parts.flatMap((p) => [...p]));
 }
 
 async function until<T>(read: () => Promise<T>, ok: (v: T) => boolean): Promise<T> {
@@ -165,6 +197,95 @@ describe.skipIf(!enabled)("the Design Review viewer (Chrome)", () => {
     await page.waitForSelector(".hh-viewer [role=status]");
     expect(await page.$eval(".hh-viewer [role=status]", (e) => e.textContent)).toContain("Revision sent");
     expect(await page.$eval(".hh-viewer-head .hh-badge", (e) => e.textContent)).toBe("Open");
+    await page.close();
+  }, 60_000);
+
+  test("Board opens a tile in Rail, History shows what was sent, screenshots show as images, and touch gets a Pages sheet", async () => {
+    const site = join(dir, "board");
+    mkdirSync(join(site, "a"), { recursive: true });
+    mkdirSync(join(site, "b"), { recursive: true });
+    for (const v of ["a", "b"]) for (const p of ["home", "pricing"]) writeFileSync(join(site, v, `${p}.html`), design(`${p} ${v}`));
+    const targets = (p: string) => ({ a: `a/${p}.html`, b: `b/${p}.html` });
+    const manifest = {
+      schema: "hermes.round/v2",
+      source: { path: site },
+      review_title: "Board",
+      variants: [
+        { id: "a", label: "Calm" },
+        { id: "b", label: "Bold" },
+      ],
+      pages: [
+        { id: "home", label: "Home", states: [{ id: "default", label: "Default", targets: targets("home") }] },
+        { id: "pricing", label: "Pricing", states: [{ id: "monthly", label: "Monthly", targets: targets("pricing") }] },
+      ],
+    };
+    const submit = async (body: object) =>
+      (await fetch(`${url}/v1/revisions`, { method: "POST", headers: { "Content-Type": "application/json", "Hermes-Session": token }, body: JSON.stringify(body) })).json();
+    const rev1 = await submit(manifest);
+    const send = await fetch(`${url}/cc/rounds/${rev1.round_id}/send`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ overall: { verdict: null, note: "Closer" }, scopes: [{ page: "pricing", state: "monthly", verdict: "approve" }], pick: { variant: "b" } }),
+    });
+    expect(send.status).toBe(200);
+    await submit({ ...manifest, design_review_id: rev1.design_review_id });
+
+    const page = await browser!.newPage();
+    await page.setViewport({ width: 1440, height: 900 });
+    await page.goto(`${url}/reviews/${rev1.design_review_id}`, { waitUntil: "load" });
+    await page.waitForSelector(".hh-viewer iframe.hh-design-frame");
+
+    // b: one tile per page × state × variant; opening Pricing · Monthly · Bold returns to Rail there.
+    await page.keyboard.press("b");
+    await page.waitForSelector(".hh-viewer-tile");
+    expect(await page.$$eval(".hh-viewer-tile .hh-label", (els) => els.map((e) => e.textContent))).toEqual([
+      "Home · Default · Calm",
+      "Home · Default · Bold",
+      "Pricing · Monthly · Calm",
+      "Pricing · Monthly · Bold",
+    ]);
+    await page.waitForSelector(".hh-viewer-tile[data-live='true'] iframe");
+    await page.$eval(".hh-viewer-tile:nth-of-type(4) .hh-viewer-tile-open", (b) => (b as HTMLButtonElement).click());
+    await page.waitForSelector(".hh-viewer-frames");
+    expect(await page.$eval('.hh-viewer-scope[aria-current="true"] .hh-viewer-scope-name', (e) => e.textContent)).toBe("Monthly");
+
+    // History: Rev 1's sent feedback, no render.
+    await page.click("#viewer-tab-history");
+    await page.waitForSelector(".hh-viewer-history");
+    const history = await page.$eval(".hh-viewer-history", (e) => (e as HTMLElement).innerText);
+    expect(history).toContain("Rev 1");
+    expect(history).toContain("No overall verdict (changes requested): Closer");
+    expect(history).toContain("Pricing · Monthly: Approved");
+    expect(history).toContain("Bold");
+    expect(await page.$$(".hh-viewer-history iframe, .hh-viewer-history img")).toHaveLength(0);
+
+    // Screenshots: plain images at the preset nearest the capture (780px wide reads as 390 @2x); no Theme toggle.
+    const shots = join(dir, "shots");
+    mkdirSync(shots);
+    writeFileSync(join(shots, "phone.png"), png(780, 40));
+    const shotRev = await submit({ schema: "hermes.round/v2", source: { path: shots }, review_title: "Shots" });
+    await page.goto(`${url}/reviews/${shotRev.design_review_id}`, { waitUntil: "load" });
+    await page.waitForSelector(".hh-viewer img.hh-design-image");
+    expect(await page.$$(".hh-viewer iframe")).toHaveLength(0);
+    expect(await page.$$eval('[role="group"][aria-label="Viewport"] button', (els) => els.map((e) => e.textContent))).toEqual(["390"]);
+    expect(await page.$('[role="group"][aria-label="Theme"]')).toBeNull();
+
+    // Touch: the page × state list moves into a Pages sheet; the rail stays beside the stage.
+    await page.setViewport({ width: 1180, height: 820, isMobile: true, hasTouch: true });
+    await page.goto(`${url}/reviews/${rev1.design_review_id}`, { waitUntil: "load" });
+    await page.waitForSelector(".hh-viewer[data-sheet='true'] iframe.hh-design-frame");
+    expect(await page.$(".hh-viewer > .hh-viewer-scopes")).toBeNull();
+    await page.click(".hh-viewer-head button[aria-haspopup='dialog']");
+    await page.waitForSelector("dialog.hh-viewer-sheet[open] .hh-viewer-scope");
+    // axe reads colours mid-fade as low contrast: let the sheet's entrance finish first.
+    await page.waitForFunction(() => document.querySelector("dialog[open]")!.getAnimations({ subtree: true }).every((a) => a.playState === "finished"));
+    await page.evaluate(await Bun.file(require.resolve("axe-core/axe.min.js")).text());
+    const violations = await page.evaluate(async () => {
+      const injected = window as unknown as { axe: typeof AxeCore };
+      const result = await injected.axe.run(document, { runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"] } });
+      return result.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`);
+    });
+    expect(violations).toEqual([]);
     await page.close();
   }, 60_000);
 });

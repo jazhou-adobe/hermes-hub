@@ -1,35 +1,16 @@
-import {
-  useEffect,
-  useImperativeHandle,
-  useRef,
-  useState,
-  type Ref,
-} from "react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { FeedRoundView } from "../../../src/hub/engine.ts";
+import { approvedCount, draftCount, verdictWord } from "../../../src/schema/review-counts.ts";
 import type { Verdict } from "../../../src/schema/types.ts";
-import {
-  dismissRound,
-  redirectRound,
-  saveDraft,
-  sendRevision,
-} from "../api.ts";
+import { closeReview, dismissRound, redirectRound, saveDraft, sendRevision } from "../api.ts";
+import { plural, projectLabel } from "../format.ts";
 import { Icon } from "../icons.tsx";
+import { Markdown } from "../markdown.tsx";
 import { linkClick } from "../router.ts";
-import { announce, useNow } from "../store.ts";
-import {
-  RoundHead,
-  RoundStrip,
-  type Panel,
-  type RoundHandle,
-} from "./Round.tsx";
+import { announce } from "../store.ts";
+import { Callsign, RoundStrip, type Panel, type RoundHandle } from "./Round.tsx";
 
 const DRAFT_DEBOUNCE_MS = 500;
-/** R1 shows the desktop layout only; the viewport presets 834/390 and the theme toggle come with the viewer (R5). */
-const FRAME_WIDTH = 1440;
-const FRAME_HEIGHT = 640;
-/** The sandbox duplicates the `/r/*` CSP header (revision-contents spec §4): never `allow-same-origin`. */
-const FRAME_SANDBOX =
-  "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox";
 
 /** The Human's choice before Send: "changes" is no overall Verdict (the Design Review stays open). */
 type Choice = "approve" | "changes" | "reject";
@@ -55,43 +36,7 @@ function toVerdict(c: Choice): Verdict {
   return c === "changes" ? null : c;
 }
 
-/** The design rendered 1440 px wide in the opaque sandbox, scaled to the card's width. */
-function DesignFrame({ src, title }: { src: string; title: string }) {
-  const wrap = useRef<HTMLDivElement>(null);
-  const [scale, setScale] = useState(1);
-  useEffect(() => {
-    const el = wrap.current;
-    if (!el) return;
-    const measure = () => setScale(Math.min(1, el.clientWidth / FRAME_WIDTH));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, []);
-  return (
-    <div
-      ref={wrap}
-      className="hh-design-frame-wrap"
-      style={{ height: `${FRAME_HEIGHT}px` }}
-    >
-      <iframe
-        className="hh-design-frame"
-        sandbox={FRAME_SANDBOX}
-        src={src}
-        title={title}
-        referrerPolicy="no-referrer"
-        style={{
-          width: `${FRAME_WIDTH}px`,
-          height: `${FRAME_HEIGHT / scale}px`,
-          transform: `scale(${scale})`,
-          colorScheme: "light",
-        }}
-      />
-    </div>
-  );
-}
-
-/** A Pending Revision in the Feed (R1): the design, the overall Verdict, Send, Dismiss and Redirect. */
+/** A Pending Revision in the Feed: the compact card (command-center spec: Revisions in the Feed). No render. */
 export function RevisionRound({
   view,
   offline,
@@ -108,7 +53,15 @@ export function RevisionRound({
   className?: string;
 }) {
   const revision = view.revision!;
-  const now = useNow();
+  const drId = revision.design_review_id;
+  const pending = view.status === "pending";
+  const draftVerdicts = new Map<string, Verdict>();
+  for (const s of view.draft?.design?.scopes ?? []) if (s.verdict !== undefined) draftVerdicts.set(`${s.page}/${s.state}`, s.verdict);
+  const approved = approvedCount(revision.scopes, draftVerdicts, pending, revision.n);
+  const changed = revision.n > 1 ? revision.scopes.filter((s) => s.changed) : [];
+  const drafts = draftCount(revision.comment_drafts);
+  const rootRelativeFiles = revision.warnings.filter((w) => w.code === "root_relative_urls").flatMap((w) => w.files);
+  const closeDialog = useRef<HTMLDialogElement>(null);
   const overallDraft = view.draft?.design?.overall;
   const [choice, setChoice] = useState<Choice | null>(() =>
     toChoice(overallDraft?.verdict),
@@ -231,49 +184,77 @@ export function RevisionRound({
           send();
         }}
       >
-        <RoundHead view={view} now={now} />
+        <div className="hh-round-head">
+          <div className="hh-row">
+            <span className="hh-badge" data-tone="info">
+              Pending · Design Review
+            </span>
+            <Callsign name={callsign} />
+            <span className="hh-mono-sm">
+              {projectLabel(view.session.project)}
+              {view.session.branch ? ` · ${view.session.branch}` : ""}
+            </span>
+            {view.round.supersedes ? (
+              <span className="hh-badge" data-tone="info">
+                <Icon name="refresh" /> Replaces {view.round.supersedes}
+              </span>
+            ) : null}
+          </div>
+          <h2 className="hh-strip-header hh-round-title" id={titleId} tabIndex={-1}>
+            {view.round.title}
+          </h2>
+          {view.round.context ? <Markdown className="hh-body hh-prose" text={view.round.context} /> : null}
+        </div>
         <div className="hh-round-flow">
           <div className="hh-revision-body">
-            <section
-              className="hh-stack"
-              aria-label={`Design: ${revision.title}, Revision ${revision.n}`}
-            >
+            {rootRelativeFiles.length ? (
+              <div className="hh-alert" data-tone="warning" role="note">
+                <span className="hh-badge" data-tone="warning">Paths</span>
+                <p className="hh-body-sm">
+                  {plural(rootRelativeFiles.length, "file")} use root-relative URLs and may not load: {rootRelativeFiles.join(", ")}
+                </p>
+              </div>
+            ) : null}
+            <section className="hh-stack" aria-label={`${revision.title}, Revision ${revision.n}`}>
+              <p className="hh-revision-source">
+                <span className="hh-label">Source</span> <code className="hh-mono-sm">{revision.source}</code>
+              </p>
+              <ul className="hh-revision-facts">
+                <li>
+                  {approved} of {revision.scopes.length} approved
+                </li>
+                <li>{plural(revision.open_comments, "open Comment")}</li>
+                {revision.n > 1 ? (
+                  <li>
+                    {changed.length} changed since Rev {revision.n - 1}
+                    {changed.length ? `: ${changed.map((s) => `${s.page_label} · ${s.state_label}`).join(", ")}` : ""}
+                  </li>
+                ) : null}
+                <li>{plural(drafts, "Draft")}</li>
+              </ul>
+              <ul className="hh-revision-chips" aria-label="Pages and states">
+                {revision.scopes.map((s) => {
+                  const w = verdictWord(s, draftVerdicts.get(`${s.page}/${s.state}`), pending, revision.n);
+                  const to = `/reviews/${encodeURIComponent(drId)}?at=${encodeURIComponent(s.page)}/${encodeURIComponent(s.state)}`;
+                  return (
+                    <li key={`${s.page}/${s.state}`}>
+                      <a className="hh-chip hh-revision-chip" href={to} onClick={linkClick(to)}>
+                        <span>
+                          {s.page_label} · {s.state_label}
+                        </span>
+                        <span className="hh-badge" data-tone={w.tone}>
+                          {w.word}
+                        </span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
               <p className="hh-row">
-                <span className="hh-badge" data-tone="info">
-                  Design Review · Rev {revision.n}
-                </span>
-                <a
-                  className="hh-link"
-                  href={`/reviews/${revision.design_review_id}`}
-                  onClick={linkClick(`/reviews/${revision.design_review_id}`)}
-                >
+                <a className="hh-link" href={`/reviews/${encodeURIComponent(drId)}`} onClick={linkClick(`/reviews/${encodeURIComponent(drId)}`)}>
                   Open viewer
                 </a>
-                {revision.frame ? (
-                  <a
-                    className="hh-link"
-                    href={revision.frame}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open full size
-                    <span className="hh-visually-hidden">
-                      {" "}
-                      opens in a new tab
-                    </span>
-                  </a>
-                ) : null}
               </p>
-              {revision.frame ? (
-                <DesignFrame
-                  src={revision.frame}
-                  title={`${revision.title}, Revision ${revision.n}, 1440 px wide`}
-                />
-              ) : (
-                <p className="hh-body-sm">
-                  This Revision's Contents are no longer served.
-                </p>
-              )}
             </section>
 
             <fieldset className="hh-field" id={`${view.id}-verdict`}>
@@ -472,6 +453,9 @@ export function RevisionRound({
                     </kbd>
                   </button>
                 ))}
+                <button type="button" className="hh-button" data-variant="ghost" onClick={() => closeDialog.current?.showModal()}>
+                  Close review
+                </button>
                 <button
                   type="submit"
                   className="hh-button"
@@ -479,7 +463,7 @@ export function RevisionRound({
                   aria-keyshortcuts="Meta+Enter Control+Enter"
                   aria-disabled={offline || busy || undefined}
                 >
-                  <Icon name="send" /> Send verdict{" "}
+                  <Icon name="send" /> Send{" "}
                   <kbd className="hh-kbd" aria-hidden="true">
                     ⌘↵
                   </kbd>
@@ -490,6 +474,34 @@ export function RevisionRound({
           </div>
         </div>
       </form>
+      <dialog ref={closeDialog} className="hh-dialog" aria-labelledby={`${view.id}-close-h`}>
+        <div className="hh-overlay-head">
+          <h2 className="hh-heading-md" id={`${view.id}-close-h`}>
+            Close this Design Review?
+          </h2>
+        </div>
+        <div className="hh-overlay-body hh-stack">
+          <p className="hh-body">
+            Rev {revision.n} is cancelled without feedback and {revision.title} ends Closed. Comment Drafts are kept; a later Revision reopens it.
+          </p>
+        </div>
+        <div className="hh-overlay-foot">
+          <button type="button" className="hh-button" onClick={() => closeDialog.current?.close()}>
+            Keep open
+          </button>
+          <button
+            type="button"
+            className="hh-button"
+            data-variant="destructive"
+            onClick={() => {
+              closeDialog.current?.close();
+              void act(() => closeReview(drId), "Design Review closed");
+            }}
+          >
+            Close review
+          </button>
+        </div>
+      </dialog>
     </RoundStrip>
   );
 }

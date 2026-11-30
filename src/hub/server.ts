@@ -225,6 +225,7 @@ export async function startServer(
       "/log": devCommandCenter,
       "/agents": devCommandCenter,
       "/settings": devCommandCenter,
+      "/reviews": devCommandCenter,
       "/reviews/:id": devCommandCenter,
     };
   } else {
@@ -236,6 +237,7 @@ export async function startServer(
       "/log": { GET: page },
       "/agents": { GET: page },
       "/settings": { GET: page },
+      "/reviews": { GET: page },
       "/reviews/:id": { GET: page },
       "/assets/:file": {
         GET: handle<"/assets/:file">((req) => {
@@ -380,6 +382,7 @@ export async function startServer(
           return Response.json({ ok: true });
         }),
       },
+      "/cc/design-reviews": { GET: handle(() => Response.json({ reviews: engine.reviewList() })) },
       "/cc/design-reviews/:id": {
         GET: handle<"/cc/design-reviews/:id">((req) => Response.json(engine.reviewViewer(req.params.id))),
       },
