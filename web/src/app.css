@@ -50,13 +50,15 @@
   }
 }
 
-/* ==================== Hub addition: Standby, the Feed with nothing pending (web/src/feed/Standby.tsx) ====================
+/* ==================== Hub addition: Standby, the Feed with nothing pending (web/src/feed/Standby.tsx, StandbyScenes.tsx) ====================
  * A deep-space tracking scope: phosphor chart, a ringed planet, the session's Agents as craft on three orbits in their
  * agent colours, a sweep beam, a rare meteor; the quiet timer and Agent count as live readouts; loop chatter typed out
- * on a teletype strip. Full: a cinematic backdrop behind the whole shell (open sky in three drifting depths, letterbox
- * bars, HUD brackets, a focus-pull opening and a slow camera drift) with a title card. Compact: a console strip above
- * Rounds that ended in place. The well and phosphor fall back to the code plane and the live colour outside the Flight
- * Director world. Reduced motion stills it all. */
+ * on a teletype strip. Full: a cinematic backdrop behind the whole shell (letterbox bars, HUD brackets, a focus-pull
+ * opening and a slow camera drift) with a title card, showing one of five scenes: the scope in open sky, or a
+ * photographed plate (launch control, the carrier deck, the sky chart, the night pass) with the Agents marked on it.
+ * Every five minutes a transit (shutters, a phosphor scan line, the next scene's name) swaps the scene. Compact: a
+ * console strip above Rounds that ended in place. The well and phosphor fall back to the code plane and the live colour
+ * outside the Flight Director world. Reduced motion stills it all. */
 .hh-standby {
   --standby-well: var(--flight-director-well, var(--hh-code));
   --standby-ink: var(--flight-director-phosphor, var(--hh-live));
@@ -235,12 +237,12 @@
 }
 /* The well stays dark in every palette, so agent colours are lifted toward the strip paper to stay legible on it
    (Day shift's agent colours are tuned for light planes). */
-.hh-standby-craft[data-agent='1'] { --agent-colour: color-mix(in srgb, var(--hh-agent-1) 65%, var(--hh-strip)); }
-.hh-standby-craft[data-agent='2'] { --agent-colour: color-mix(in srgb, var(--hh-agent-2) 65%, var(--hh-strip)); }
-.hh-standby-craft[data-agent='3'] { --agent-colour: color-mix(in srgb, var(--hh-agent-3) 65%, var(--hh-strip)); }
-.hh-standby-craft[data-agent='4'] { --agent-colour: color-mix(in srgb, var(--hh-agent-4) 65%, var(--hh-strip)); }
-.hh-standby-craft[data-agent='5'] { --agent-colour: color-mix(in srgb, var(--hh-agent-5) 65%, var(--hh-strip)); }
-.hh-standby-craft[data-agent='6'] { --agent-colour: color-mix(in srgb, var(--hh-agent-6) 65%, var(--hh-strip)); }
+.hh-standby [data-agent='1'] { --agent-colour: color-mix(in srgb, var(--hh-agent-1) 65%, var(--hh-strip)); }
+.hh-standby [data-agent='2'] { --agent-colour: color-mix(in srgb, var(--hh-agent-2) 65%, var(--hh-strip)); }
+.hh-standby [data-agent='3'] { --agent-colour: color-mix(in srgb, var(--hh-agent-3) 65%, var(--hh-strip)); }
+.hh-standby [data-agent='4'] { --agent-colour: color-mix(in srgb, var(--hh-agent-4) 65%, var(--hh-strip)); }
+.hh-standby [data-agent='5'] { --agent-colour: color-mix(in srgb, var(--hh-agent-5) 65%, var(--hh-strip)); }
+.hh-standby [data-agent='6'] { --agent-colour: color-mix(in srgb, var(--hh-agent-6) 65%, var(--hh-strip)); }
 .hh-standby-craft-mark {
   position: absolute;
   left: -0.3rem;
@@ -375,12 +377,19 @@
   inset: var(--hub-app-bar-height, var(--hh-layout-sticky-top)) 0 0;
   z-index: 0;
   overflow: hidden;
+  container-type: size;
   background: var(--standby-void);
   color: var(--standby-text);
   animation: hh-standby-fade-in 1.4s var(--hh-easing-enter) both;
 }
-/* Vignette at the edges, and a floor of shadow under the title card so its words hold on any part of the chart. */
-.hh-standby[data-size='full']::before {
+/* One scene at a time, isolated so the letterbox, credit and transit always sit above it. */
+.hh-standby-scene {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+/* Vignette at the edges, and a floor of shadow under the title card so its words hold on any part of the picture. */
+.hh-standby-scene::before {
   content: '';
   position: absolute;
   inset: 0;
@@ -389,6 +398,22 @@
     linear-gradient(to top, var(--standby-void) 0, color-mix(in srgb, var(--standby-void) 70%, transparent) 22%, transparent 55%),
     radial-gradient(ellipse at 60% 50%, transparent 55%, color-mix(in srgb, var(--standby-void) 85%, transparent) 100%);
   pointer-events: none;
+}
+/* Launch control is lit from the window, so its title card sits on a floor of shadow from the left. */
+.hh-standby-scene[data-scene='hold']::before {
+  background:
+    linear-gradient(to right, color-mix(in srgb, var(--standby-void) 85%, transparent) 0, color-mix(in srgb, var(--standby-void) 40%, transparent) 38%, transparent 62%),
+    linear-gradient(to top, var(--standby-void) 0, color-mix(in srgb, var(--standby-void) 60%, transparent) 22%, transparent 50%);
+}
+/* The deck's plotting board fills the lower left, so its title card stands on the right. */
+.hh-standby-scene[data-scene='deck']::before {
+  background:
+    linear-gradient(to left, color-mix(in srgb, var(--standby-void) 88%, transparent) 0, color-mix(in srgb, var(--standby-void) 45%, transparent) 36%, transparent 58%),
+    linear-gradient(to top, color-mix(in srgb, var(--standby-void) 80%, transparent) 0, transparent 35%);
+}
+/* The scene being left behind pushes in and flares as the transit shutters close over it. */
+.hh-standby-scene[data-leaving] {
+  animation: hh-standby-leave 0.8s var(--hh-easing-exit) both;
 }
 
 /* The shell's nav and the Feed head float over the scene on smoked panels. */
@@ -642,6 +667,287 @@
   bottom: 0;
 }
 
+/* ---------- Full: the photographed scenes ---------- */
+/* The plate: the photograph at 16:9, always covering the scene, with marks drawn in its 1920 × 1080 space. */
+.hh-standby-plate {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100cqw, 100cqh * 16 / 9);
+  aspect-ratio: 16 / 9;
+  translate: -50% -50%;
+  animation: hh-standby-focus 2.6s var(--hh-easing-enter) both;
+}
+.hh-standby-push {
+  position: absolute;
+  inset: 0;
+  animation: hh-standby-push 60s var(--hh-easing-standard) 2.6s infinite alternate;
+}
+.hh-standby-plate-photo {
+  position: absolute;
+  inset: 0;
+  background: center / cover no-repeat;
+  filter: saturate(0.9);
+}
+/* Backdrops generated with Adobe Firefly for the Hub. */
+.hh-standby-scene[data-scene='hold'] .hh-standby-plate-photo { background-image: url('./assets/standby/hold.webp'); }
+.hh-standby-scene[data-scene='deck'] .hh-standby-plate-photo { background-image: url('./assets/standby/deck.webp'); }
+.hh-standby-scene[data-scene='sky'] .hh-standby-plate-photo { background-image: url('./assets/standby/sky.webp'); }
+.hh-standby-scene[data-scene='night'] .hh-standby-plate-photo { background-image: url('./assets/standby/night.webp'); }
+.hh-standby-overlay {
+  --agent-colour: var(--standby-ink);
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  fill: none;
+  stroke: var(--agent-colour);
+  stroke-width: 1.5;
+  animation: hh-standby-fade-in 1.2s var(--hh-easing-enter) 1.6s both;
+}
+.hh-standby-overlay * {
+  vector-effect: non-scaling-stroke;
+}
+.hh-standby-overlay [data-live] circle,
+.hh-standby-newest circle + circle {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hh-standby-ping 4s var(--hh-easing-enter) infinite;
+}
+/* Sky chart: the constellations, and a ring round the newest star (the photograph's own amber one). */
+.hh-standby-overlay polyline {
+  stroke-opacity: 0.7;
+}
+.hh-standby-node circle:first-child {
+  stroke-opacity: 0.55;
+}
+.hh-standby-node circle:last-child {
+  fill: var(--hh-strip);
+  stroke: none;
+}
+.hh-standby-node[data-twinkle] {
+  animation: hh-standby-twinkle 3.2s var(--hh-easing-standard) infinite alternate;
+}
+.hh-standby-newest {
+  stroke: var(--hh-strip);
+}
+.hh-standby-newest circle:first-child {
+  stroke-dasharray: 4 5;
+}
+/* Night pass: tracks parallel to the limb, bearing marks, the Agents as craft; the sunrise breathing on the limb. */
+.hh-standby-night-track {
+  stroke: var(--standby-ink);
+  stroke-opacity: 0.5;
+}
+.hh-standby-night-track[data-ring='2'] {
+  stroke-dasharray: 6 8;
+  stroke-opacity: 0.4;
+}
+.hh-standby-night-track[data-ring='3'] {
+  stroke-dasharray: 6 8;
+  stroke-opacity: 0.3;
+}
+.hh-standby-night-mark {
+  stroke: var(--standby-ink);
+  stroke-opacity: 0.5;
+}
+.hh-standby-night-craft {
+  fill: var(--agent-colour);
+}
+[data-idle] > .hh-standby-night-craft {
+  fill-opacity: 0.35;
+}
+.hh-standby-sunrise {
+  position: absolute;
+  left: 52%;
+  top: 46%;
+  width: 40%;
+  aspect-ratio: 1;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--hh-strip) 60%, transparent) 0, color-mix(in srgb, var(--hh-strip) 14%, transparent) 12%, transparent 60%);
+  mix-blend-mode: screen;
+  opacity: 0.5;
+  animation: hh-standby-glare 9s var(--hh-easing-standard) infinite alternate;
+}
+
+/* Tags: a callsign pinned to a point on the plate, hanging right of it, left of it (`end`) or above it. */
+.hh-standby-tag {
+  --agent-colour: var(--hh-strip);
+  position: absolute;
+  translate: 0 -50%;
+  padding: var(--hh-space-1) var(--hh-space-2);
+  border: var(--hh-border-width-thin) solid var(--agent-colour);
+  border-radius: var(--hh-radius-sm);
+  background: color-mix(in srgb, var(--standby-well) 88%, transparent);
+  color: var(--standby-text);
+  font-family: var(--hh-font-mono);
+  font-size: var(--hh-type-mono-sm-size);
+  line-height: 1.35;
+  white-space: nowrap;
+  animation: hh-standby-rise 0.9s var(--hh-easing-enter) 1.9s both;
+}
+.hh-standby-tag[data-anchor='end'] {
+  translate: -100% -50%;
+}
+.hh-standby-tag[data-anchor='above'] {
+  translate: 0 -100%;
+}
+.hh-standby-tag small {
+  display: block;
+  color: var(--standby-text-muted);
+  font-family: var(--hh-font-condensed);
+  font-size: 0.625rem;
+  letter-spacing: var(--hh-letter-spacing-caps);
+  text-transform: uppercase;
+}
+
+/* Panels: an opaque console well pinned under the HUD legend (the hold's status check, the deck board). */
+.hh-standby-panel {
+  position: absolute;
+  top: calc(var(--standby-bar) + var(--hh-space-12) + var(--hh-space-8));
+  right: calc(var(--hh-space-4) + var(--hh-space-8));
+  z-index: 2;
+  width: min(26rem, 32vw);
+  border: var(--hh-border-width-thin) solid color-mix(in srgb, var(--standby-ink) 30%, transparent);
+  border-radius: var(--hh-radius-md);
+  background: var(--standby-well);
+  color: var(--standby-text);
+  font-family: var(--hh-font-mono);
+  font-size: var(--hh-type-mono-size);
+  animation: hh-standby-rise 0.9s var(--hh-easing-enter) 1.6s both;
+}
+.hh-standby-panel h3 {
+  margin: 0;
+  padding: var(--hh-space-2) var(--hh-space-3);
+  border-bottom: var(--hh-border-width-thin) solid color-mix(in srgb, var(--standby-ink) 20%, transparent);
+  color: var(--standby-text-muted);
+  font-family: var(--hh-font-condensed);
+  font-size: var(--hh-type-mono-sm-size);
+  font-weight: var(--hh-font-weight-regular);
+  letter-spacing: var(--hh-letter-spacing-caps);
+  text-transform: uppercase;
+}
+.hh-standby-panel ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hh-standby-panel-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--hh-space-3);
+  margin: 0;
+  padding: var(--hh-space-2) var(--hh-space-3);
+}
+.hh-standby-panel li + li {
+  border-top: var(--hh-border-width-thin) solid color-mix(in srgb, var(--standby-ink) 10%, transparent);
+}
+.hh-standby-panel-names {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: end;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hh-standby-panel [data-call='go'] {
+  color: var(--standby-ink);
+}
+.hh-standby-panel [data-call='standby'],
+.hh-standby-panel [data-call='muted'] {
+  color: var(--standby-text-muted);
+}
+.hh-standby-swatch::before {
+  content: '';
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: var(--hh-space-2);
+  background: var(--agent-colour);
+}
+
+/* The hold's count clock, under its lead. */
+.hh-standby-clock {
+  font-family: var(--hh-font-mono);
+  font-size: clamp(1.75rem, 4vw, 3.75rem);
+  font-variant-numeric: tabular-nums slashed-zero;
+  line-height: 1;
+  animation: hh-standby-rise 0.9s var(--hh-easing-enter) 1.4s both;
+}
+.hh-standby-clock > span {
+  color: var(--standby-ink);
+  text-transform: uppercase;
+}
+
+/* The title card mirrored to the right (the deck). */
+.hh-standby-caption[data-align='end'] {
+  flex-direction: row-reverse;
+}
+.hh-standby-caption[data-align='end'] .hh-standby-copy {
+  justify-items: end;
+  text-align: end;
+}
+.hh-standby-caption[data-align='end'] .hh-standby-readouts {
+  justify-content: flex-end;
+}
+
+/* ---------- Full: the transit between scenes ----------
+ * 1.6 s: the shutters close over the old scene (0.64 s), hold shut while a phosphor scan line blooms across the seam
+ * and the next scene's name prints under it, then open on the new scene as its own opening sequence plays. */
+.hh-standby-transit {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  pointer-events: none;
+}
+.hh-standby-shutter {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 50%;
+  background: black;
+  animation: hh-standby-shutter-top 1.6s both;
+}
+.hh-standby-shutter[data-edge='top'] {
+  top: 0;
+  box-shadow: inset 0 calc(var(--hh-border-width-thin) * -1) 0 color-mix(in srgb, var(--standby-ink) 60%, transparent);
+}
+.hh-standby-shutter[data-edge='bottom'] {
+  bottom: 0;
+  box-shadow: inset 0 var(--hh-border-width-thin) 0 color-mix(in srgb, var(--standby-ink) 60%, transparent);
+  animation-name: hh-standby-shutter-bottom;
+}
+.hh-standby-transit-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - var(--hh-border-width-thick) / 2);
+  height: var(--hh-border-width-thick);
+  background: linear-gradient(90deg, transparent, var(--standby-ink) 20%, var(--hh-strip) 50%, var(--standby-ink) 80%, transparent);
+  box-shadow: 0 0 1.5rem 0.25rem color-mix(in srgb, var(--standby-ink) 45%, transparent);
+  animation: hh-standby-scan 1.6s var(--hh-easing-standard) both;
+}
+.hh-standby-transit-label {
+  position: absolute;
+  left: 50%;
+  top: calc(50% + var(--hh-space-5));
+  translate: -50% 0;
+  color: var(--standby-text);
+  font-family: var(--hh-font-condensed);
+  font-size: var(--hh-type-mono-size);
+  letter-spacing: var(--hh-letter-spacing-caps);
+  text-transform: uppercase;
+  white-space: nowrap;
+  animation: hh-standby-transit-label 1.6s var(--hh-easing-standard) both;
+}
+.hh-standby-transit-label > span {
+  margin-inline-end: var(--hh-space-2);
+  color: var(--standby-ink);
+}
+
 /* Title card, bottom left; the chatter strip answers it bottom right. */
 .hh-standby-caption {
   position: absolute;
@@ -703,7 +1009,8 @@
     left: 50%;
     top: 40%;
   }
-  .hh-standby-hud-legend {
+  .hh-standby-hud-legend,
+  .hh-standby-panel {
     display: none;
   }
   .hh-standby-caption {
@@ -711,9 +1018,23 @@
     right: var(--hh-density-inset);
     bottom: calc(var(--standby-bar) + var(--hh-space-4));
   }
+  .hh-standby-caption[data-align='end'] {
+    flex-direction: row;
+  }
+  .hh-standby-caption[data-align='end'] .hh-standby-copy {
+    justify-items: start;
+    text-align: start;
+  }
+  .hh-standby-caption[data-align='end'] .hh-standby-readouts {
+    justify-content: flex-start;
+  }
 }
-/* Phones: the scope rises clear of the title card, which drops its lead sentence (the readouts carry the state). */
+/* Phones: the scope rises clear of the title card, which drops its lead sentence (the readouts carry the state); the
+   plate keeps its picture but drops the callsign tags, which would crowd it. */
 @media (max-width: 40rem) {
+  .hh-standby-tag {
+    display: none;
+  }
   .hh-standby-credit {
     left: var(--hh-space-4);
     justify-content: flex-end;
@@ -755,6 +1076,79 @@
     opacity: 0;
     filter: blur(0.875rem);
     scale: 1.18;
+  }
+}
+@keyframes hh-standby-push {
+  to {
+    transform: scale(1.06) translate(-0.8%, 0.5%);
+  }
+}
+@keyframes hh-standby-leave {
+  to {
+    opacity: 0.4;
+    filter: blur(0.5rem) brightness(1.6);
+    transform: scale(1.08);
+  }
+}
+@keyframes hh-standby-shutter-top {
+  0% {
+    transform: translateY(-100%);
+    animation-timing-function: var(--hh-easing-standard);
+  }
+  40%,
+  60% {
+    transform: translateY(0);
+    animation-timing-function: var(--hh-easing-enter);
+  }
+  100% {
+    transform: translateY(-100%);
+  }
+}
+@keyframes hh-standby-shutter-bottom {
+  0% {
+    transform: translateY(100%);
+    animation-timing-function: var(--hh-easing-standard);
+  }
+  40%,
+  60% {
+    transform: translateY(0);
+    animation-timing-function: var(--hh-easing-enter);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+@keyframes hh-standby-scan {
+  0%,
+  30% {
+    opacity: 0;
+    transform: scaleX(0);
+  }
+  42%,
+  56% {
+    opacity: 1;
+    transform: scaleX(1);
+  }
+  66%,
+  100% {
+    opacity: 0;
+    transform: scaleX(1) scaleY(10);
+  }
+}
+@keyframes hh-standby-transit-label {
+  0%,
+  36% {
+    opacity: 0;
+    transform: translateY(var(--hh-space-2));
+  }
+  44%,
+  56% {
+    opacity: 1;
+    transform: none;
+  }
+  64%,
+  100% {
+    opacity: 0;
   }
 }
 @keyframes hh-standby-camera {
