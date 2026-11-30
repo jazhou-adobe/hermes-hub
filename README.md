@@ -55,7 +55,7 @@ hermes-hub inbox --format json
 hermes-hub watch                                                      # one ANSWER line per ended Round, live
 ```
 
-Ask the Human to review an HTML design — one file, a bundle folder with multiple pages and variants, screenshots, or a single image (a **Design Review**; [spec](docs/specs/design-review.md)). The Hub copies it, shows it in a sandboxed frame on a Feed card, and the Human sends page × state Verdicts, a Pick, Rubric scores and Comments as well as an overall verdict; the Answer is one `hermes.answer/v2` line:
+Ask the Human to review an HTML design — one file, a bundle folder with multiple pages and variants, screenshots, or a single image (a **Design Review**; [how-to guide](docs/design-reviews.md), [spec](docs/specs/design-review.md)). The Hub copies it, shows it in a sandboxed frame on a Feed card, and the Human sends page × state Verdicts, a Pick, Rubric scores and Comments as well as an overall verdict; the Answer is one `hermes.answer/v2` line:
 
 ```bash
 hermes-hub review submit design/pricing.html --title "Pricing page" --out answer.json
