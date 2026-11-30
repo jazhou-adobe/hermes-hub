@@ -89,7 +89,7 @@ export class Notifier {
     switch (e.type) {
       case "round.created":
       case "round.superseded":
-        this.notify({ title: "New Round", subtitle: e.view.session.callsign, message: e.view.round.title });
+        this.notify({ title: e.view.revision ? "New Revision" : "New Round", subtitle: e.view.session.callsign, message: e.view.round.title });
         this.checkLocks();
         break;
       case "advisor.ended": {

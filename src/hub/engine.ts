@@ -364,6 +364,9 @@ export interface LogMeta {
   received_at: string;
   delivered_at: string | null;
   superseded_by?: string;
+  /** A Revision's Design Review and number (answered-log spec: Export). */
+  design_review_id?: string;
+  revision?: number;
 }
 
 /** One ended Round as the answered log shows it: `{round, answer, meta}` plus the Draft snapshot
@@ -373,6 +376,8 @@ export interface LogEntry {
   answer: AnyAnswer;
   meta: LogMeta;
   draft: Draft | null;
+  /** A Revision's `hermes.round/v2` document as submitted; `round` is its Feed stand-in. */
+  revision_doc?: RevisionDoc;
   snippet?: string;
 }
 
@@ -1824,23 +1829,24 @@ export class Engine {
       params.push(filter.to);
     }
 
-    type LogRow = RoundRow & { kind: string; session_key: string; label: string | null; cwd: string | null; git: string | null; snippet: string | null };
+    type LogRow = LogRowBase & { snippet: string | null };
     let rows: LogRow[];
     if (filter.q !== undefined) {
       clauses.push("log_fts MATCH ?");
       params.push(filter.q);
       rows = this.db
         .query<LogRow, string[]>(
-          `SELECT r.*, s.kind, s.session_key, s.label, s.cwd, s.git, snippet(log_fts, 1, '<mark>', '</mark>', '…', 16) AS snippet
-           FROM rounds r JOIN sessions s ON s.id = r.session_id JOIN log_fts ON log_fts.round_id = r.id
+          `SELECT r.*, s.kind, s.session_key, s.label, s.cwd, s.git, v.design_review_id AS rev_dr, v.n AS rev_n, v.document AS rev_doc,
+                  snippet(log_fts, 1, '<mark>', '</mark>', '…', 16) AS snippet
+           FROM rounds r JOIN sessions s ON s.id = r.session_id LEFT JOIN revisions v ON v.round_id = r.id JOIN log_fts ON log_fts.round_id = r.id
            WHERE ${clauses.join(" AND ")} ORDER BY bm25(log_fts)`,
         )
         .all(...params);
     } else {
       rows = this.db
         .query<LogRow, string[]>(
-          `SELECT r.*, s.kind, s.session_key, s.label, s.cwd, s.git, NULL AS snippet
-           FROM rounds r JOIN sessions s ON s.id = r.session_id
+          `SELECT r.*, s.kind, s.session_key, s.label, s.cwd, s.git, v.design_review_id AS rev_dr, v.n AS rev_n, v.document AS rev_doc, NULL AS snippet
+           FROM rounds r JOIN sessions s ON s.id = r.session_id LEFT JOIN revisions v ON v.round_id = r.id
            WHERE ${clauses.join(" AND ")} ORDER BY r.decided_at DESC, r.rowid DESC`,
         )
         .all(...params);
@@ -1851,8 +1857,8 @@ export class Engine {
   }
 
   /** The filtered log as `{round, answer, meta}` documents, for Export JSON. */
-  exportLog(filter: LogFilter = {}): { round: Round; answer: AnyAnswer; meta: LogMeta }[] {
-    return this.log(filter).map(({ round, answer, meta }) => ({ round, answer, meta }));
+  exportLog(filter: LogFilter = {}): { round: Round | RevisionDoc; answer: AnyAnswer; meta: LogMeta }[] {
+    return this.log(filter).map(({ round, answer, meta, revision_doc }) => ({ round: revision_doc ?? round, answer, meta }));
   }
 
   /** The database file's size on disk, for Settings → Storage. 0 for an in-memory database. */
@@ -2080,7 +2086,7 @@ export class Engine {
       .query("UPDATE rounds SET status = ?, answer = ?, decided_at = ?, feed_removed_at = ?, suggestion = NULL WHERE id = ? AND status = 'pending'")
       .run(outcome, JSON.stringify(answer), decided_at, removed, row.id);
     this.db.query("DELETE FROM question_deadlines WHERE round_id = ?").run(row.id);
-    this.db.query("INSERT INTO log_fts (round_id, text) VALUES (?, ?)").run(row.id, logSearchText(round, answer));
+    this.db.query("INSERT INTO log_fts (round_id, text) VALUES (?, ?)").run(row.id, logSearchText(round, answer, rev ? JSON.parse(rev.document) : undefined));
     return { type: "round.ended", round_id: row.id, answer, view: removed ? null : this.view(row.id) };
   }
 
@@ -2218,7 +2224,7 @@ export class Engine {
     };
   }
 
-  private toLogEntry(r: RoundRow & { kind: string; session_key: string; label: string | null; cwd: string | null; git: string | null; snippet: string | null }): LogEntry {
+  private toLogEntry(r: LogRowBase & { snippet: string | null }): LogEntry {
     const answer: AnyAnswer = JSON.parse(r.answer!);
     return {
       round: JSON.parse(r.round),
@@ -2231,11 +2237,25 @@ export class Engine {
         received_at: r.received_at,
         delivered_at: r.delivered_at,
         ...(answer.superseded_by !== undefined ? { superseded_by: answer.superseded_by } : {}),
+        ...(r.rev_dr !== null ? { design_review_id: r.rev_dr, revision: r.rev_n! } : {}),
       },
+      ...(r.rev_doc !== null ? { revision_doc: JSON.parse(r.rev_doc) } : {}),
       ...(r.snippet !== null ? { snippet: r.snippet } : {}),
     };
   }
 }
+
+/** A log query's row: the Round, its session, and its Revision when it is one. */
+type LogRowBase = RoundRow & {
+  kind: string;
+  session_key: string;
+  label: string | null;
+  cwd: string | null;
+  git: string | null;
+  rev_dr: string | null;
+  rev_n: number | null;
+  rev_doc: string | null;
+};
 
 function parseDraft(text: string | null): Draft | null {
   return text ? JSON.parse(text) : null;
@@ -2277,10 +2297,11 @@ function toAdvisorRunView(row: AdvisorRunRow): AdvisorRunView {
 
 /** Builds the free-text index for a Round once it ends (answered-log spec): title, context, each
  * Question's prompt/detail, option labels/details, free-text answers, the Human's notes and the
- * redirect message. Attachments are never indexed. */
-function logSearchText(round: Round, answer: AnyAnswer): string {
+ * redirect message. A Revision indexes its review title, the Human's Comments, the Agent's Carry
+ * notes and the Human's notes instead. Attachments and Contents are never indexed. */
+function logSearchText(round: Round, answer: AnyAnswer, doc?: RevisionDoc): string {
   const parts: string[] = [round.title];
-  if (round.context) parts.push(round.context);
+  if (round.context && !doc) parts.push(round.context);
   for (const q of round.questions) {
     parts.push(q.prompt);
     if (q.detail) parts.push(q.detail);
@@ -2313,8 +2334,16 @@ function logSearchText(round: Round, answer: AnyAnswer): string {
     }
   }
   if (answer.note) parts.push(answer.note);
-  // A Revision (design-review spec: In the log): the overall Verdict's note; Comments come with R4.
-  if (answer.schema === "hermes.answer/v2" && answer.design?.overall.note) parts.push(answer.design.overall.note);
+  if (answer.schema === "hermes.answer/v2") {
+    for (const c of doc?.carry ?? []) parts.push(c.note);
+    const d = answer.design;
+    if (d) {
+      if (d.overall.note) parts.push(d.overall.note);
+      if (d.pick && "note" in d.pick) parts.push(d.pick.note);
+      for (const s of [...d.scopes.flatMap((x) => x.scores), ...d.variant_scores]) if (s.note) parts.push(s.note);
+      for (const c of d.comments) for (const t of c.thread) if (t.by === "human" && t.text) parts.push(t.text);
+    }
+  }
   if (answer.message) parts.push(answer.message);
   return parts.join("\n");
 }

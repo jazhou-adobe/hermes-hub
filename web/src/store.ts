@@ -145,11 +145,12 @@ export function clearJump(): void {
 }
 
 function notifyNewRound(view: FeedRoundView): void {
+  const kind = view.revision ? "Revision" : "Round";
   const text = `${view.session.callsign} · ${view.round.title}`;
   pushToast("new", view.id, text);
   const pending = state.rounds.filter((r) => r.status === "pending").length;
-  announce(`New Round from ${view.session.callsign}: ${view.round.title}. ${plural(pending, "pending Round")}.`);
-  browserNotify(state.settings, `New Round · ${view.session.callsign}`, view.round.title, () => openRound(view.id));
+  announce(`New ${kind} from ${view.session.callsign}: ${view.round.title}. ${plural(pending, "pending Round")}.`);
+  browserNotify(state.settings, `New ${kind} · ${view.session.callsign}`, view.round.title, () => openRound(view.id));
   playTone(state.settings);
 }
 

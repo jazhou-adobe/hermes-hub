@@ -6,7 +6,7 @@ import { copy, Callsign } from "../feed/Round.tsx";
 import { describeValue, hhmm, hhmmss, plural, projectLabel } from "../format.ts";
 import { Icon } from "../icons.tsx";
 import { linkClick } from "../router.ts";
-import { entryMarkdown, formatSetter, OUTCOME_WORDS, revisionSummary } from "./markdown.ts";
+import { entryMarkdown, formatSetter, OUTCOME_WORDS, revisionLines } from "./markdown.ts";
 
 const SEARCH_DEBOUNCE_MS = 300;
 const OUTCOMES: Outcome[] = ["answered", "dismissed", "redirected", "expired", "cancelled"];
@@ -129,9 +129,11 @@ function LogTable({ label, entries }: { label: string; entries: LogEntry[] }) {
                 <td>
                   {answer.schema === "hermes.answer/v2" ? (
                     <ul className="hh-log-values">
-                      <li>
-                        <span className="hh-mono-sm">Overall</span> <span>{revisionSummary(answer)}</span>
-                      </li>
+                      {revisionLines(answer)!.map((l) => (
+                        <li key={l.label}>
+                          <span className="hh-mono-sm">{l.label}</span> <span>{l.text}</span>
+                        </li>
+                      ))}
                     </ul>
                   ) : (
                     <ul className="hh-log-values">
