@@ -6,7 +6,8 @@
   "scripts": {
     "test": "bun test",
     "typecheck": "tsc --noEmit",
-    "test:browser": "HERMES_BROWSER_TESTS=1 bun test test/browser"
+    "test:browser": "HERMES_BROWSER_TESTS=1 bun test test/browser",
+    "test:dev-servers": "HERMES_BROWSER_TESTS=1 HERMES_DEV_SERVER_TESTS=1 bun test test/browser/design-review-dev-servers.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",

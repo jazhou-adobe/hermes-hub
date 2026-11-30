@@ -157,14 +157,16 @@ describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () 
     writeFileSync(join(bundle, "big.css"), "x".repeat(20));
 
     engine.setConfig({ ...DEFAULT_CONFIG, limits: { ...DEFAULT_CONFIG.limits, revision_file_bytes: 10 } });
-    expect(() => engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: bundle }, review_title: "T" }, 100)).toThrow(
-      expect.objectContaining({ code: "too_large", extra: expect.objectContaining({ limit: "revision_file_bytes", path: "big.css" }) }),
-    );
+    await expect(engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: bundle }, review_title: "T" }, 100)).rejects.toMatchObject({
+      code: "too_large",
+      extra: expect.objectContaining({ limit: "revision_file_bytes", path: "big.css" }),
+    });
 
     engine.setConfig({ ...DEFAULT_CONFIG, limits: { ...DEFAULT_CONFIG.limits, revision_files: 1 } });
-    expect(() => engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: bundle }, review_title: "T" }, 100)).toThrow(
-      expect.objectContaining({ code: "too_large", extra: expect.objectContaining({ limit: "revision_files" }) }),
-    );
+    await expect(engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: bundle }, review_title: "T" }, 100)).rejects.toMatchObject({
+      code: "too_large",
+      extra: expect.objectContaining({ limit: "revision_files" }),
+    });
 
     // Nothing from a failed bundle submit became a live Revision.
     expect(engine.feed()).toEqual([]);
@@ -189,7 +191,7 @@ describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () 
     expect(settings.storage.contents_files).toBe(1); // one file on disk, shared by both Revisions
   });
 
-  test("prune eligibility (never the latest, never an Approve), and a backup → prune → restore round trip", () => {
+  test("prune eligibility (never the latest, never an Approve), and a backup → prune → restore round trip", async () => {
     const dir = tempDir();
     const dbPath = join(dir, "hub.db");
     const contents = join(dir, "contents");
@@ -205,11 +207,11 @@ describe("R3 · Revision Contents: bundles, screenshots, symlinks and caps", () 
       return p;
     };
 
-    const rev1 = engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: file("one.html") }, review_title: "T" }, 100);
+    const rev1 = await engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: file("one.html") }, review_title: "T" }, 100);
     engine.sendRevision(rev1.round_id, { overall: { verdict: null } });
-    const rev2 = engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: file("two.html") }, design_review_id: rev1.design_review_id, changed: [] }, 100);
+    const rev2 = await engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: file("two.html") }, design_review_id: rev1.design_review_id, changed: [] }, 100);
     engine.sendRevision(rev2.round_id, { overall: { verdict: "approve" } }); // Rev 2 got an Approve: never pruned
-    const rev3 = engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: file("three.html") }, design_review_id: rev1.design_review_id, changed: [] }, 100);
+    const rev3 = await engine.submitRevision(s, { schema: "hermes.round/v2", source: { path: file("three.html") }, design_review_id: rev1.design_review_id, changed: [] }, 100);
     engine.sendRevision(rev3.round_id, { overall: { verdict: null } }); // Rev 3 is the latest: never pruned
 
     expect(engine.prune()).toEqual({ revisions_pruned: 0, bytes_unlinked: 0 }); // not old enough yet

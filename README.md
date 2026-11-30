@@ -64,11 +64,12 @@ hermes-hub review submit design/pricing.html --title "Pricing page" --out answer
 hermes-hub review submit design/pricing.html --review dr_… --manifest '{"changed":[]}'   # Revision 2, reopening the Design Review
 hermes-hub review submit design/pricing.html --supersedes r_…                             # replace your own pending Revision; keeps its number
 hermes-hub review submit design/dist --manifest manifest.json   # a bundle folder: pages, variants, a rubric; manifest.json carries them
+hermes-hub review submit http://localhost:5173/ --title "Pricing" --source-ref "$(git rev-parse --short HEAD)"   # a running dev server, framed live with HMR
 hermes-hub review show dr_…    # REVIEW {...}: status, latest_revision, open Comments, the pending Revision if any
 hermes-hub review close dr_…   # ends it without a Verdict; a no-op once Approved, Rejected or Closed
 ```
 
-This covers the data model end to end — bundles, screenshots, pages, variants, Comments, Carry, Verdicts, Pick and Rubric scores — through the CLI, the MCP tools (`hermes_review`, `hermes_review_show`, `hermes_review_close`), HTTP and the Command Center: the viewer at `/reviews/<dr_id>` (Rail and Board, opened from the Feed card) and the `/reviews` list. The installed Hub Skill teaches Agents the whole loop (`references/design-review.md`). The rest lands with the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2).
+This covers the data model end to end — bundles, screenshots, local dev servers, pages, variants, Comments, Carry, Verdicts, Pick and Rubric scores — through the CLI, the MCP tools (`hermes_review`, `hermes_review_show`, `hermes_review_close`), HTTP and the Command Center: the viewer at `/reviews/<dr_id>` (Rail and Board, opened from the Feed card) and the `/reviews` list. A dev server (Next, Vite, Astro, any `http://localhost:<port>`) is never copied: the Hub frames it through a Preview proxy on its own port, edits arrive through its HMR, and each Comment and Verdict records the HMR generation the Human saw. The installed Hub Skill teaches Agents the whole loop (`references/design-review.md`). The rest lands with the [Design Reviews build](https://github.com/jazhou-adobe/hermes-hub/milestone/2).
 
 The Command Center lives at the Hub's URL: the Feed (`/`), Round detail (`/rounds/<id>`), the answered log (`/log`), Agents with Lanes (`/agents`) and Settings (`/settings`). Press `?` there for the key map.
 
@@ -143,7 +144,7 @@ Clients that prefer a URL can use the Hub's Streamable HTTP endpoint, `http://12
 
 `scripts/live-mcp.sh claude|codex|replay` runs a real client against a throwaway Hub in real time (Claude Code ask → exit → resume; Codex's 50 s pending and `hermes_wait`; or a replay of Codex's captured wire that needs no login). It is not part of `bun test`.
 
-`bun test` runs the lifecycle, HTTP/guard and end-to-end checks. `bun run test:browser` drives the installed Chrome (puppeteer-core; `CHROME_PATH` overrides the macOS default) against a real Hub: focus and scroll safety, keys, reduced motion and axe-core WCAG 2.2 AA checks.
+`bun test` runs the lifecycle, HTTP/guard and end-to-end checks. `bun run test:browser` drives the installed Chrome (puppeteer-core; `CHROME_PATH` overrides the macOS default) against a real Hub: focus and scroll safety, keys, reduced motion and axe-core WCAG 2.2 AA checks. `bun run test:dev-servers` reviews tiny Next, Vite and Astro apps in Chrome through the Preview proxy (the first run installs them from npm into the OS temp dir; Astro 7 needs Node ≥ 22.23.4, so `NODE_BIN` can point at a newer `node` than the one on `PATH`).
 
 ## Project
 

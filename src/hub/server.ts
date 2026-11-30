@@ -11,11 +11,25 @@ import { withStorageShim } from "./contents.ts";
 import type { Engine, HubEvent, LogFilter } from "./engine.ts";
 import { noopLogger, type Logger } from "./log.ts";
 import type { Notifier } from "./notify.ts";
+import { Previews } from "./preview.ts";
 import devCommandCenter from "../../web/index.html";
 
 export const HEARTBEAT_MS = 15_000;
-/** `font-src data:`: Bun's CSS bundler inlines url() assets under 128 KiB (every self-hosted font) as data: URLs. */
-const CSP = "default-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'";
+/**
+ * The Command Center's CSP (security spec). `font-src data:`: Bun's CSS bundler inlines url() assets
+ * under 128 KiB (every self-hosted font) as data: URLs. `frame-src http://<host>:*`: Preview proxy
+ * ports are OS-assigned, so no per-port list is kept; `<host>` is the request's own host name.
+ */
+function commandCenterCsp(req: Request): string {
+  const host = hostnameOf(req.headers.get("host") ?? "");
+  return `default-src 'self'; img-src 'self' data:; font-src 'self' data:; frame-src 'self' http://${host}:*; frame-ancestors 'none'; base-uri 'none'`;
+}
+
+/** `192.168.1.20:4747` → `192.168.1.20`; `[::1]:4747` → `[::1]`. */
+function hostnameOf(host: string): string {
+  const colon = host.lastIndexOf(":");
+  return colon > host.lastIndexOf("]") ? host.slice(0, colon) : host;
+}
 const JSON_TYPE = /^application\/json\s*(;|$)/i;
 
 function problem(err: HubError): Response {
@@ -230,7 +244,7 @@ export async function startServer(
     };
   } else {
     const { index, assets } = await buildCommandCenter();
-    const page = handle(() => new Response(index, { headers: { "Content-Type": index.type, "Content-Security-Policy": CSP } }));
+    const page = handle((req) => new Response(index, { headers: { "Content-Type": index.type, "Content-Security-Policy": commandCenterCsp(req) } }));
     ui = {
       "/": { GET: page },
       "/rounds/:id": { GET: page },
@@ -249,7 +263,20 @@ export async function startServer(
     };
   }
 
-  return Bun.serve({
+  // Dev-server sources (revision-contents spec §7): one Preview port per dev server, following the Hub's host.
+  const previews = new Previews({
+    hostname: network?.hostname ?? "127.0.0.1",
+    hubPort: () => server.port!,
+    remoteAllowed: async () => network !== undefined && (await network.auth.check(null)) !== "no_password",
+    onGeneration: (upstream, generation) => engine.previewChanged(upstream, generation),
+    logger,
+  });
+  // A new Revision may leave a dev server unused: its port closes.
+  const unsubscribe = engine.subscribe((e) => {
+    if (e.type === "round.created" || e.type === "round.superseded") previews.sweep(engine.previewOrigins());
+  });
+
+  const server: Server<undefined> = Bun.serve({
     hostname: network?.hostname ?? "127.0.0.1",
     port,
     development,
@@ -269,7 +296,7 @@ export async function startServer(
           } catch {
             throw new HubError("invalid_round", "the body must be JSON");
           }
-          return Response.json(engine.submitRevision(s, doc, Buffer.byteLength(text)), { status: 201 });
+          return Response.json(await engine.submitRevision(s, doc, Buffer.byteLength(text)), { status: 201 });
         }),
       },
       "/v1/design-reviews/:id": {
@@ -393,6 +420,25 @@ export async function startServer(
         PUT: handle<"/cc/design-reviews/:id/comment-drafts">(async (req) => {
           engine.saveCommentDrafts(req.params.id, await jsonBody(req, "invalid_answer"));
           return Response.json({ ok: true });
+        }),
+      },
+      // The frame URL for a dev-server Revision (revision-contents spec §7): a POST, because it opens a port and mints a token.
+      "/cc/previews": {
+        POST: handle(async (req) => {
+          const body = await jsonBody(req, "invalid_answer");
+          const { round_id, to } = (body ?? {}) as { round_id?: unknown; to?: unknown };
+          if (typeof round_id !== "string" || (to !== undefined && typeof to !== "string")) {
+            throw new HubError("invalid_answer", "expected {round_id, to?}");
+          }
+          const target = engine.previewTarget(round_id, to);
+          const port = previews.open(target.upstream);
+          const origin = `http://${hostnameOf(req.headers.get("host")!)}:${port}`;
+          return Response.json({
+            origin,
+            up: await previews.reachable(target.upstream),
+            enter_url: `${origin}/__hermes/enter?t=${previews.mint()}&to=${encodeURIComponent(target.to)}`,
+            generation: previews.generation(target.upstream),
+          });
         }),
       },
       "/cc/rounds/:id/send": {
@@ -539,4 +585,12 @@ export async function startServer(
       throw new HubError("not_found", "no such endpoint");
     }),
   });
+  // Preview ports close with the Hub.
+  const stop = server.stop.bind(server);
+  server.stop = (closeActiveConnections?: boolean) => {
+    unsubscribe();
+    previews.closeAll();
+    return stop(closeActiveConnections);
+  };
+  return server;
 }

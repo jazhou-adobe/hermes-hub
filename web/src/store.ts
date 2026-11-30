@@ -37,6 +37,8 @@ export interface State {
   jumpTo: string | null;
   /** Bumped on every event that touches a Round, for views that re-fetch it (Round detail). */
   touched: { id: string; n: number } | null;
+  /** The last HMR generation seen per dev-server origin (`http://127.0.0.1:5173`): stamped on feedback. */
+  hmr: Readonly<Record<string, number>>;
 }
 
 let state: State = {
@@ -53,6 +55,7 @@ let state: State = {
   toasts: [],
   jumpTo: null,
   touched: null,
+  hmr: {},
 };
 const listeners = new Set<() => void>();
 
@@ -101,6 +104,12 @@ export function useNow(): number {
     },
     () => tick,
   );
+}
+
+/** A dev server's HMR generation from the stream or `POST /cc/previews`; it only moves forward. */
+export function notePreviewGeneration(upstream: string, generation: number): void {
+  if ((state.hmr[upstream] ?? -1) >= generation) return;
+  set({ hmr: { ...state.hmr, [upstream]: generation } });
 }
 
 // ── Announcements and toasts ───────────────────────────────────────────────────────────────
@@ -316,6 +325,10 @@ function open(): void {
   on("settings.changed", (data) => {
     const { settings } = data as Extract<HubEvent, { type: "settings.changed" }>;
     set(settings.toasts ? { settings } : { settings, toasts: [] });
+  });
+  on("preview.hmr", (data) => {
+    const { upstream, generation } = data as Extract<HubEvent, { type: "preview.hmr" }>;
+    notePreviewGeneration(upstream, generation);
   });
   events.onerror = () => {
     events.close();

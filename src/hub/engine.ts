@@ -49,7 +49,7 @@ import {
   type SessionRequest,
 } from "../schema/validate.ts";
 import { contentsDir } from "../paths.ts";
-import { contentPath, contentsStats, ingest, sweepOrphans, type StoredFile } from "./contents.ts";
+import { contentPath, contentsStats, ingest, probeDevServer, sweepOrphans, type StoredFile } from "./contents.ts";
 import { approvedCount, draftCount } from "../schema/review-counts.ts";
 import { VERSION } from "../version.ts";
 import {
@@ -156,13 +156,16 @@ export interface ScopeSummary {
   changed: boolean;
 }
 
-/** One render of a page × state: a framed page, or a screenshot shown as a plain image. */
+/** One render of a page × state: a framed page, a screenshot shown as a plain image, or a dev-server page. */
 export interface ViewerFrame {
   /** The variant id, or null without variants. */
   variant: string | null;
-  /** `/r/<token>/<target>`, or null once Contents no longer serve it. */
+  /**
+   * `/r/<token>/<target>`, or null once Contents no longer serve it. For `preview`, the path on the
+   * dev server (`/pricing?billing=annual`): the viewer asks `POST /cc/previews` for its frame URL.
+   */
   src: string | null;
-  kind: "html" | "image";
+  kind: "html" | "image" | "preview";
   /** An image's pixel width when the Hub could read it (the viewer offers the nearest preset). */
   width: number | null;
 }
@@ -335,7 +338,9 @@ export type HubEvent =
   /** An Advisor run ended (succeeded, failed, timed out or was cancelled). */
   | { type: "advisor.ended"; view: FeedRoundView }
   /** The Command Center's live settings changed (from any tab). */
-  | { type: "settings.changed"; settings: HubSettings };
+  | { type: "settings.changed"; settings: HubSettings }
+  /** A dev server's HMR generation moved (revision-contents spec §7); `upstream` is its origin. */
+  | { type: "preview.hmr"; upstream: string; generation: number };
 
 /** Filters for the answered log; present fields combine with AND (answered-log spec). */
 export interface LogFilter {
@@ -392,6 +397,8 @@ function logFieldsFor(e: HubEvent): Record<string, unknown> {
       return { session_id: e.session_id };
     case "settings.changed":
       return {};
+    case "preview.hmr":
+      return { generation: e.generation };
   }
 }
 
@@ -442,23 +449,31 @@ function targetPath(target: string): string {
   return target.split(/[?#]/)[0]!;
 }
 
+/** A dev-server target's path on its origin (`/pricing?billing=annual`), resolved against the source URL. */
+function devServerPath(source: string, target: string | null): string {
+  const url = new URL(target ?? "", source);
+  return url.pathname + url.search + url.hash;
+}
+
 /**
- * Every `target`/`targets` entry resolves to a stored file, `targets` keys name a declared variant,
- * and `recommended` names a declared variant too (design-review spec: Hub checks beyond the schema).
+ * Every `target`/`targets` entry resolves to a stored file (`files` is null for a dev server, which
+ * stores nothing), `targets` keys name a declared variant, and `recommended` names a declared variant
+ * too (design-review spec: Hub checks beyond the schema).
  */
-function validatePagesTargets(rev: RevisionDoc, files: StoredFile[]): { pointer: string; message: string }[] {
+function validatePagesTargets(rev: RevisionDoc, files: StoredFile[] | null): { pointer: string; message: string }[] {
   const errors: { pointer: string; message: string }[] = [];
-  const known = new Set(files.map((f) => f.path));
+  const known = files && new Set(files.map((f) => f.path));
+  const missing = (target: string) => known !== null && !known.has(targetPath(target));
   const variantIds = new Set((rev.variants ?? []).map((v) => v.id));
   for (const [pi, page] of (rev.pages ?? []).entries()) {
     for (const [si, state] of page.states.entries()) {
       const pointer = `/pages/${pi}/states/${si}`;
-      if (state.target !== undefined && !known.has(targetPath(state.target))) {
+      if (state.target !== undefined && missing(state.target)) {
         errors.push({ pointer: `${pointer}/target`, message: `names a missing file: ${targetPath(state.target)}` });
       }
       for (const [variantId, target] of Object.entries(state.targets ?? {})) {
         if (!variantIds.has(variantId)) errors.push({ pointer: `${pointer}/targets/${variantId}`, message: "names an undeclared variant" });
-        if (!known.has(targetPath(target))) errors.push({ pointer: `${pointer}/targets/${variantId}`, message: `names a missing file: ${targetPath(target)}` });
+        if (missing(target)) errors.push({ pointer: `${pointer}/targets/${variantId}`, message: `names a missing file: ${targetPath(target)}` });
       }
     }
   }
@@ -794,11 +809,11 @@ export class Engine {
    *   - `design_review_id`: Revision `n+1` of that Design Review, reopening it (`in_review`);
    *   - `supersedes`: replaces the sender's own pending Revision, keeping its Revision number.
    */
-  submitRevision(
+  async submitRevision(
     session: SessionRow,
     doc: unknown,
     bodyBytes: number,
-  ): { round_id: string; url: string; status: "pending"; design_review_id: string; revision: number; warnings: RevisionWarning[] } {
+  ): Promise<{ round_id: string; url: string; status: "pending"; design_review_id: string; revision: number; warnings: RevisionWarning[] }> {
     if (bodyBytes > this.limits.round_bytes) {
       throw new HubError("too_large", `the Revision is over ${this.limits.round_bytes} bytes`, { limit: this.limits.round_bytes, pointer: "" });
     }
@@ -815,7 +830,8 @@ export class Engine {
     const pagesErrors = validateRubric(rev.rubric);
     if (pagesErrors.length) throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: pagesErrors });
 
-    const stored = ingest(rev.source, this.limits, this.contents);
+    // A Dev-server source is never copied, only probed (revision-contents spec §1).
+    const stored = "url" in rev.source ? await probeDevServer(rev.source.url) : ingest(rev.source, this.limits, this.contents);
     if (!rev.pages?.length) {
       // pages[] left out: the default page needs one definite render (design-review spec: "pages left out").
       if (stored.kind === "bundle" && !stored.files.some((f) => f.path === "index.html")) {
@@ -825,7 +841,7 @@ export class Engine {
         throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: [{ pointer: "/pages", message: "more than one screenshot needs pages[]" }] });
       }
     }
-    const targetErrors = validatePagesTargets(rev, stored.files);
+    const targetErrors = validatePagesTargets(rev, stored.kind === "dev_server" ? null : stored.files);
     if (targetErrors.length) throw new HubError("invalid_round", "the Revision failed the Hub's checks", { errors: targetErrors });
     const id = newId("r_");
     const { supersedes: _supersedes, ...docToStore } = rev; // the stored document never carries supersedes
@@ -1103,8 +1119,12 @@ export class Engine {
     );
   }
 
-  /** One target's render: its `/r/<token>/` URL (query and hash kept) while it serves, and whether it is an image. */
+  /**
+   * One target's render: its `/r/<token>/` URL (query and hash kept) while it serves, and whether it
+   * is an image; on a dev server, its path there (the Preview proxy frames it).
+   */
   private frame(rev: RevisionRow, target: string, variant: string | null): ViewerFrame {
+    if (rev.source_kind === "dev_server") return { variant, src: devServerPath(rev.source, target), kind: "preview", width: null };
     const path = targetPath(target);
     const file = this.revisionFile(rev.token, path);
     return {
@@ -1115,12 +1135,48 @@ export class Engine {
     };
   }
 
-  /** With `pages[]` left out: the one stored file, or a bundle's `index.html`. */
+  /** With `pages[]` left out: the dev server's URL, the one stored file, or a bundle's `index.html`. */
   private defaultFrame(rev: RevisionRow): ViewerFrame {
+    if (rev.source_kind === "dev_server") return { variant: null, src: devServerPath(rev.source, null), kind: "preview", width: null };
     const entry = this.db
       .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
       .get(rev.round_id);
     return entry ? this.frame(rev, entry.path, null) : { variant: null, src: null, kind: "html", width: null };
+  }
+
+  /**
+   * `POST /cc/previews` (revision-contents spec §7): the dev server behind a Revision and the page to
+   * open there. Only a Design Review's latest Revision renders, and only at a path its frames name.
+   */
+  previewTarget(roundId: string, to?: string): { upstream: string; to: string } {
+    const rev = this.revisionRow(roundId);
+    if (!rev || rev.source_kind !== "dev_server") throw new HubError("not_found", `${roundId} is not a dev-server Revision`);
+    if (this.latestRevisionRow(rev.design_review_id).round_id !== rev.round_id) {
+      throw new HubError("not_found", `${roundId} is not its Design Review's latest Revision; only that one renders`);
+    }
+    const doc: RevisionDoc = JSON.parse(rev.document);
+    const paths = this.scopeSummaries(rev.design_review_id, doc).flatMap(({ declared }) =>
+      !declared ? [this.defaultFrame(rev)] : declared.targets ? Object.values(declared.targets).map((t) => this.frame(rev, t, null)) : declared.target !== undefined ? [this.frame(rev, declared.target, null)] : [],
+    );
+    const path = to ?? paths[0]?.src ?? devServerPath(rev.source, null);
+    if (!paths.some((p) => p.src === path)) throw new HubError("not_found", `the Revision has no page at ${path}`);
+    return { upstream: new URL(rev.source).origin, to: path };
+  }
+
+  /** The dev-server origins some Design Review's latest Revision uses: the Preview ports to keep open. */
+  previewOrigins(): Set<string> {
+    const rows = this.db
+      .query<{ source: string }, []>(
+        `SELECT source FROM revisions rv WHERE source_kind = 'dev_server'
+         AND rowid = (SELECT max(rowid) FROM revisions WHERE design_review_id = rv.design_review_id)`,
+      )
+      .all();
+    return new Set(rows.map((r) => new URL(r.source).origin));
+  }
+
+  /** The Preview proxy saw a dev server's HMR generation move; the Command Center stamps feedback with it. */
+  previewChanged(upstream: string, generation: number): void {
+    this.emit([{ type: "preview.hmr", upstream, generation }]);
   }
 
   private latestRevisionRow(drId: string): RevisionRow {
@@ -1273,10 +1329,10 @@ export class Engine {
       const id = this.nextCommentId(drId);
       this.db
         .query(
-          `INSERT INTO comments (id, design_review_id, page, state, variant, text, status, created_revision, viewport, theme)
-           VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)`,
+          `INSERT INTO comments (id, design_review_id, page, state, variant, text, status, created_revision, viewport, theme, hmr_generation)
+           VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?, ?)`,
         )
-        .run(id, drId, n.page, n.state, n.variant ?? null, n.text, revisionN, n.viewport, n.theme);
+        .run(id, drId, n.page, n.state, n.variant ?? null, n.text, revisionN, n.viewport, n.theme, n.hmr_generation ?? null);
       this.appendThread(drId, id, { by: "human", revision: revisionN, action: "comment", text: n.text });
     }
     this.db
@@ -2065,7 +2121,9 @@ export class Engine {
           if (v === "approve") got_approve = true;
         }
         this.upsertScope(rev.design_review_id, scope.page, scope.state, v, verdict_revision);
-        return { page: scope.page, state: scope.state, verdict: v, verdict_revision, changed: changedSet.has(key), scores: draft?.scores ?? [] };
+        // A Verdict given on this Revision of a dev server carries the HMR generation the Human saw.
+        const hmr = rev.source_kind === "dev_server" && draft?.verdict !== undefined && draft.hmr_generation !== undefined ? { hmr_generation: draft.hmr_generation } : {};
+        return { page: scope.page, state: scope.state, verdict: v, verdict_revision, changed: changedSet.has(key), ...hmr, scores: draft?.scores ?? [] };
       });
       this.applyCommentsOnSend(rev.design_review_id, rev.n, doc);
       designFeedback = {

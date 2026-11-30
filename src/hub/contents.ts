@@ -3,8 +3,8 @@
  * its SHA-256 under `contents/sha256/<ab>/<hash>`, and serving stored HTML with the Storage shim.
  *
  * `{path}` sources: a single `.html`/`.htm` file, a single image, a bundle folder (holds at least one
- * `.html`/`.htm` file) or a screenshots folder (holds none). Dev-server `{url}` sources are R6's
- * Preview proxy and stay refused as not supported yet.
+ * `.html`/`.htm` file) or a screenshots folder (holds none). Dev-server `{url}` sources store nothing:
+ * the Hub probes them at submit and the Preview proxy (`preview.ts`) frames them.
  */
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, sep } from "node:path";
@@ -23,8 +23,8 @@ export interface StoredFile {
 }
 
 export interface Ingested {
-  kind: "file" | "image" | "bundle" | "screenshots";
-  /** The absolute path the Hub read (the named path's real path). */
+  kind: "file" | "image" | "bundle" | "screenshots" | "dev_server";
+  /** The absolute path the Hub read (the named path's real path), or a dev server's URL. */
   source: string;
   files: StoredFile[];
   total_bytes: number;
@@ -59,10 +59,18 @@ export function contentTypeFor(path: string): string {
   return CONTENT_TYPES[extname(path).toLowerCase()] ?? "application/octet-stream";
 }
 
-function notYet(what: string): HubError {
-  return new HubError("invalid_round", "the Revision failed the Hub's checks", {
-    errors: [{ pointer: "/source", message: `${what} are not supported yet` }],
-  });
+/** How long the submit-time probe waits for any HTTP response (revision-contents spec §1). */
+export const DEV_SERVER_PROBE_MS = 5_000;
+
+/** A Dev-server source: any HTTP response within 5 s accepts it; nothing is stored. */
+export async function probeDevServer(url: string): Promise<Ingested> {
+  try {
+    const res = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(DEV_SERVER_PROBE_MS) });
+    await res.body?.cancel();
+  } catch {
+    throw new HubError("source_unreachable", `the dev server at ${url} does not answer`, { pointer: "/source/url", source: url });
+  }
+  return { kind: "dev_server", source: url, files: [], total_bytes: 0, warnings: [] };
 }
 
 /** A file found while walking a folder, not yet read (revision-contents spec §1–2). */
@@ -145,8 +153,7 @@ function rootRelativeWarning(files: WalkedFile[]): RevisionWarning[] {
 }
 
 /** Reads the source of a Revision document and stores its files. Nothing is kept if it fails. */
-export function ingest(source: { path: string } | { url: string }, limits: HubLimits, contents: string): Ingested {
-  if ("url" in source) throw notYet("Dev-server sources");
+export function ingest(source: { path: string }, limits: HubLimits, contents: string): Ingested {
   if (!isAbsolute(source.path)) {
     throw new HubError("invalid_round", "the Revision failed the Hub's checks", {
       errors: [{ pointer: "/source/path", message: "must be an absolute path" }],

@@ -104,8 +104,10 @@ single image or a dev server's root: you get one page × state, `main` / `defaul
 {{hermes-hub}} review submit http://localhost:3310/ --review dr_01jd4p7q3x --manifest /tmp/hermes-habit/rev3.json --source-ref "$(git rev-parse --short HEAD)" --label habit --out /tmp/hermes-habit/answer3.json
 ```
 
-If the Hub answers `invalid_round` at `/source` with "Dev-server sources are not supported yet",
-build the app (Vite `base: './'`) and submit the output folder instead.
+Keep the dev server running until the Answer arrives: the Hub stores nothing from it and frames it
+live, so a stopped server shows the Human "Dev server not responding". Leave Vite's
+`server.hmr.clientPort`/`host` (and similar pins) unset: they bypass the Hub's HMR bridge, so edits
+stop reaching the Human's view.
 
 **Screenshots** (no HTML, e.g. SwiftUI): one image per target. The viewer shows each at the
 viewport nearest its pixel width, with no theme toggle.

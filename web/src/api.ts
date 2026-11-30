@@ -72,6 +72,22 @@ export const removeFromFeed = (id: string): Promise<void> => post(`/cc/rounds/${
 /** The Design Review viewer (design-review-viewer spec). */
 export const reviewViewer = (id: string): Promise<ReviewViewerView> => getJson(`/cc/design-reviews/${encodeURIComponent(id)}`);
 export const closeReview = (id: string): Promise<void> => post(`/cc/design-reviews/${encodeURIComponent(id)}/close`, undefined);
+/** `POST /cc/previews`: a dev-server Revision's frame URL (revision-contents spec §7). */
+export interface PreviewFrameView {
+  /** The Preview port's origin on the host this page was loaded from. */
+  origin: string;
+  /** Whether the dev server accepts connections. */
+  up: boolean;
+  /** `/__hermes/enter?t=<one-time token>&to=<path>` on the Preview port. */
+  enter_url: string;
+  /** The dev server's HMR generation so far. */
+  generation: number;
+}
+export async function openPreview(roundId: string, to: string): Promise<PreviewFrameView> {
+  const res = await fetch("/cc/previews", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ round_id: roundId, to }) });
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
 /** The Design Reviews page and the Feed shelf (design-review-viewer spec: Routes, Drafts). */
 export const reviewList = async (): Promise<ReviewListEntry[]> => (await getJson<{ reviews: ReviewListEntry[] }>("/cc/design-reviews")).reviews;
 export async function saveCommentDrafts(id: string, drafts: CommentDraftsDoc): Promise<void> {

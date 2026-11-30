@@ -120,6 +120,8 @@ const scoreEntrySchema = {
   properties: { criterion: { type: "string" }, value: { type: "integer" }, note: noteSchema },
   additionalProperties: false,
 };
+/** Dev-server Revisions: the HMR change counter the Human saw (revision-contents spec §7). */
+const hmrGenerationSchema = { type: "integer", minimum: 0 };
 /** A Verdict and/or Rubric scores drafted for one page × state (design-review spec: Verdicts, Rubric). */
 const scopeDraftSchema = {
   type: "object",
@@ -129,6 +131,7 @@ const scopeDraftSchema = {
     state: { type: "string" },
     verdict: verdictSchema,
     scores: { type: "array", items: scoreEntrySchema },
+    hmr_generation: hmrGenerationSchema,
   },
   additionalProperties: false,
 };
@@ -151,6 +154,8 @@ export interface ScopeDraft {
   state: string;
   verdict?: "approve" | "reject" | null;
   scores?: { criterion: string; value: number; note?: string }[];
+  /** Stamped with the Verdict on a Dev-server source. */
+  hmr_generation?: number;
 }
 export type PickDraft = { variant: string } | { mix: string[]; note: string } | null;
 export interface VariantScoreDraft {
@@ -209,7 +214,7 @@ export const isRevisionSendInput = ajv.compile<RevisionSendInput>({
 
 /** The Human's unsent new Comments, Reopens and Withdrawals, on the Design Review (design-review spec: Drafts). */
 export interface CommentDraftsDoc {
-  new: { page: string; state: string; variant?: string | null; text: string; viewport: 1440 | 834 | 390; theme: "light" | "dark" }[];
+  new: { page: string; state: string; variant?: string | null; text: string; viewport: 1440 | 834 | 390; theme: "light" | "dark"; hmr_generation?: number }[];
   resolve: string[];
   reopen: { comment: string; reason: string }[];
   withdraw: string[];
@@ -231,6 +236,7 @@ export const isCommentDrafts = ajv.compile<CommentDraftsDoc>({
           text: { type: "string", minLength: 1 },
           viewport: { enum: [1440, 834, 390] },
           theme: { enum: ["light", "dark"] },
+          hmr_generation: hmrGenerationSchema,
         },
         additionalProperties: false,
       },

@@ -1,20 +1,27 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { HistoryEntry, ReviewViewerView, ViewerFrame, ViewerScope } from "../../../src/hub/engine.ts";
 import { draftCount, verdictWord, type VerdictWord } from "../../../src/schema/review-counts.ts";
 import type { CarryEntryDoc, CommentDoc, Review, RubricDoc, VariantDoc } from "../../../src/schema/types.ts";
 import type { CommentDraftsDoc, DesignDraftValue, Draft, ScopeDraft } from "../../../src/schema/validate.ts";
-import { closeReview, dismissRound, redirectRound, reviewViewer, saveCommentDrafts, saveDraft, sendRevision } from "../api.ts";
+import { closeReview, dismissRound, openPreview, redirectRound, reviewViewer, saveCommentDrafts, saveDraft, sendRevision } from "../api.ts";
 import { hhmm, OUTCOME_WORDS, plural } from "../format.ts";
 import { Icon } from "../icons.tsx";
 import { isTextField } from "../keys.tsx";
 import { Markdown } from "../markdown.tsx";
 import { linkClick, navigate } from "../router.ts";
-import { announce, getState, useStore } from "../store.ts";
+import { announce, getState, notePreviewGeneration, useStore } from "../store.ts";
 import { Callsign } from "../feed/Round.tsx";
 
 const DEBOUNCE_MS = 500;
 /** The `/r/*` CSP sandbox, duplicated on the frame (design-review-viewer spec: Frames): never `allow-same-origin` or `allow-top-navigation`. */
 const FRAME_SANDBOX = "allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox";
+/**
+ * A dev server through the Preview proxy (revision-contents spec §7): `allow-same-origin` keeps the
+ * Preview port's own origin (Next serves nothing to an opaque one), isolated from the Hub by its port.
+ */
+const PREVIEW_SANDBOX = "allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox";
+/** The dev-server Revision behind `preview` frames: its Round, and the dev server's origin. */
+const PreviewContext = createContext<{ roundId: string; upstream: string } | null>(null);
 const VIEWPORTS = [1440, 834, 390] as const;
 type Viewport = (typeof VIEWPORTS)[number];
 type ThemeChoice = "light" | "dark" | "system";
@@ -102,7 +109,10 @@ function withScope(design: DesignDraftValue, scope: { page: string; state: strin
   const list = design.scopes ?? [];
   const key = keyOf(scope);
   const merged: ScopeDraft = { ...(list.find((s) => keyOf(s) === key) ?? { page: scope.page, state: scope.state }), ...patch };
-  if (merged.verdict === undefined) delete merged.verdict;
+  if (merged.verdict === undefined) {
+    delete merged.verdict;
+    delete merged.hmr_generation; // the stamp belongs to the Verdict
+  }
   if (!merged.scores?.length) delete merged.scores;
   const rest = list.filter((s) => keyOf(s) !== key);
   const empty = merged.verdict === undefined && merged.scores === undefined;
@@ -245,6 +255,10 @@ function ViewerBody({
   useEffect(() => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)), [prefs]);
   const theme: "light" | "dark" = prefs.theme === "system" ? (systemDark ? "dark" : "light") : prefs.theme;
   const board = prefs.layout === "board";
+  // Dev-server sources: Comments and Verdicts carry the last HMR generation the viewer saw (design-review spec).
+  const upstream = data.revision.source_kind === "dev_server" ? new URL(data.revision.source).origin : null;
+  const hmr = useStore((s) => (upstream ? s.hmr[upstream] : undefined));
+  const stamp: { hmr_generation?: number } = upstream ? { hmr_generation: hmr ?? 0 } : {};
 
   const navigable = data.scopes.map(keyOf);
   const allKeys = [...navigable, ...data.removed.map(keyOf)];
@@ -377,7 +391,7 @@ function ViewerBody({
   function toggleVerdict(verdict: "approve" | "reject" | null) {
     if (!pending || !scope) return;
     const now = scopeDraftOf(design, current)?.verdict;
-    updateDesign(withScope(design, scope, { verdict: now === verdict ? undefined : verdict }));
+    updateDesign(withScope(design, scope, now === verdict ? { verdict: undefined } : { verdict, ...stamp }));
   }
 
   function step(delta: number) {
@@ -552,6 +566,7 @@ function ViewerBody({
         scopeNav
       )}
 
+      <PreviewContext.Provider value={upstream ? { roundId: data.revision.round_id, upstream } : null}>
       <section className="hh-viewer-stage" aria-label={board ? "Board: every page × state" : `Design: ${scopeTitle}`}>
         <div className="hh-viewer-toolbar" role="toolbar" aria-label="View">
           <ToggleGroup label="Viewport">
@@ -665,6 +680,7 @@ function ViewerBody({
           </div>
         )}
       </section>
+      </PreviewContext.Provider>
 
       <aside className="hh-viewer-rail" aria-label="Feedback">
         <div className="hh-tabs" role="tablist" aria-label="Feedback">
@@ -709,6 +725,7 @@ function ViewerBody({
               shownVariant={prefs.variants === "one" ? shownVariant : null}
               viewport={viewport}
               theme={theme}
+              stamp={stamp}
               composerRef={composerRef}
               onVerdict={toggleVerdict}
               onScores={(scores) => scope && updateDesign(withScope(design, scope, { scores }))}
@@ -939,7 +956,47 @@ function useBox(viewport: Viewport): [RefObject<HTMLDivElement | null>, { w: num
 
 /** One render: a framed page, or a screenshot as a plain image (design-review-viewer spec: Viewer states). */
 function Render(props: { frame: ViewerFrame; src: string; viewport: Viewport; fit: boolean; theme: "light" | "dark"; title: string; tile?: boolean }) {
-  return props.frame.kind === "image" ? <ImageFrame {...props} /> : <DesignFrame {...props} />;
+  if (props.frame.kind === "image") return <ImageFrame {...props} />;
+  if (props.frame.kind === "preview") return <PreviewFrame {...props} />;
+  return <DesignFrame {...props} sandbox={FRAME_SANDBOX} />;
+}
+
+/**
+ * A dev-server page (revision-contents spec §7): the Hub opens the Preview port and mints a one-time
+ * enter URL; while the dev server is down, "Dev server not responding" with Retry takes the frame's place.
+ */
+function PreviewFrame(props: { src: string; viewport: Viewport; fit: boolean; theme: "light" | "dark"; title: string; tile?: boolean }) {
+  const preview = useContext(PreviewContext)!;
+  const [frame, setFrame] = useState<{ status: "loading" } | { status: "up"; url: string } | { status: "down"; error: string | null }>({ status: "loading" });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    setFrame({ status: "loading" });
+    openPreview(preview.roundId, props.src).then(
+      (p) => {
+        if (!live) return;
+        notePreviewGeneration(preview.upstream, p.generation);
+        setFrame(p.up ? { status: "up", url: p.enter_url } : { status: "down", error: null });
+      },
+      (err: unknown) => live && setFrame({ status: "down", error: err instanceof Error ? err.message : String(err) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [preview.roundId, preview.upstream, props.src, attempt]);
+  if (frame.status === "up") return <DesignFrame {...props} src={frame.url} sandbox={PREVIEW_SANDBOX} />;
+  if (frame.status === "loading") return <p className="hh-body-sm hh-viewer-empty">Connecting to the dev server…</p>;
+  return (
+    <div className="hh-viewer-empty" role="status">
+      <p className="hh-body-sm">
+        Dev server not responding: <span className="hh-mono-sm">{new URL(props.src, preview.upstream).href}</span>
+      </p>
+      {frame.error ? <p className="hh-body-sm">{frame.error}</p> : null}
+      <button type="button" className="hh-button" data-size="sm" onClick={() => setAttempt((a) => a + 1)}>
+        Retry
+      </button>
+    </div>
+  );
 }
 
 /**
@@ -947,7 +1004,23 @@ function Render(props: { frame: ViewerFrame; src: string; viewport: Viewport; fi
  * cell's width; 100% scrolls. `color-scheme` is always explicit on the frame (ADR 0005). A Board tile's
  * frame stays out of the tab order: the tile's own button opens it in Rail.
  */
-function DesignFrame({ src, viewport, fit, theme, title, tile }: { src: string; viewport: Viewport; fit: boolean; theme: "light" | "dark"; title: string; tile?: boolean }) {
+function DesignFrame({
+  src,
+  sandbox,
+  viewport,
+  fit,
+  theme,
+  title,
+  tile,
+}: {
+  src: string;
+  sandbox: string;
+  viewport: Viewport;
+  fit: boolean;
+  theme: "light" | "dark";
+  title: string;
+  tile?: boolean;
+}) {
   const [wrap, box] = useBox(viewport);
   const scale = fit ? Math.min(1, box.w / viewport) : 1;
   return (
@@ -955,7 +1028,7 @@ function DesignFrame({ src, viewport, fit, theme, title, tile }: { src: string; 
       {fit ? <span className="hh-mono-sm hh-viewer-scale">{Math.round(scale * 100)}%</span> : null}
       <iframe
         className="hh-design-frame"
-        sandbox={FRAME_SANDBOX}
+        sandbox={sandbox}
         src={src}
         title={title}
         referrerPolicy="no-referrer"
@@ -1221,6 +1294,7 @@ function ScopeTab({
   shownVariant,
   viewport,
   theme,
+  stamp,
   composerRef,
   onVerdict,
   onScores,
@@ -1240,6 +1314,8 @@ function ScopeTab({
   shownVariant: string | null;
   viewport: Viewport;
   theme: "light" | "dark";
+  /** On a dev server: the HMR generation the Human sees, stamped on each new Comment. */
+  stamp: { hmr_generation?: number };
   composerRef: RefObject<HTMLTextAreaElement | null>;
   onVerdict: (v: "approve" | "reject" | null) => void;
   onScores: (scores: Scores) => void;
@@ -1263,7 +1339,7 @@ function ScopeTab({
       }
       return;
     }
-    const entry = { page: scope.page, state: scope.state, variant: nextVariant, text: nextText, viewport, theme };
+    const entry = { page: scope.page, state: scope.state, variant: nextVariant, text: nextText, viewport, theme, ...stamp };
     if (composing === null) {
       onDrafts({ ...drafts, new: [...drafts.new, entry] });
       setComposing(drafts.new.length);

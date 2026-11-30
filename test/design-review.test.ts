@@ -212,7 +212,7 @@ describe("what POST /v1/revisions refuses", () => {
     engine.setConfig({ ...DEFAULT_CONFIG, limits: { ...DEFAULT_CONFIG.limits, revision_file_bytes: 10 } });
     const s = engine.sessionFor(engine.upsertSession({ kind: "script", session_key: "k" }).token);
     const doc = { schema: "hermes.round/v2", source: { path: page(dir) }, review_title: "T" };
-    expect(() => engine.submitRevision(s, doc, 100)).toThrow(expect.objectContaining({ code: "too_large", extra: expect.objectContaining({ limit: "revision_file_bytes", path: "pricing.html" }) }));
+    await expect(engine.submitRevision(s, doc, 100)).rejects.toMatchObject({ code: "too_large", extra: expect.objectContaining({ limit: "revision_file_bytes", path: "pricing.html" }) });
   });
 
   test("the Command Center can't send question values or ask an Advisor on a Revision", async () => {
