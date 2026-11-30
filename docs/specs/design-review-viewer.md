@@ -119,7 +119,7 @@ ADR 0005.
 
 - **Comments and thread actions** (new Comments, Reopens, Resolves and Withdrawals) are Drafts **on the Design Review**, in any status, Pending Revision or not. They autosave as the Human types (debounced) and survive reload, Dismiss, Redirect, cancel, Supersede and the gap between Revisions. The Agent sees none of them before Send.
 - **Each Draft** shows "Draft · goes out with the next Revision's Send", with Edit and Discard.
-- **The Feed shelf** sits under the Feed and lists the Design Reviews that hold unsent Drafts and have no Pending Revision: title, status, Draft count, **Open**. Shelf entries are not Rounds: no index entry, no timer, no Send, and they never notify.
+- **The Feed shelf** sits under the Feed and lists the Design Reviews that hold unsent Drafts and have no Pending Revision: title, status, Draft count, **Open**. Shelf entries are not Rounds: no index entry, no timer, no Send, and they never notify. **Close** (×) hides the shelf in this browser until its contents change (a new Design Review on it, or a Draft added or removed); the Drafts themselves stay.
 - A Design Review that is In review has its Drafts counted on its Feed card instead.
 
 ## Send, Dismiss, Redirect, Close review

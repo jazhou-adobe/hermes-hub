@@ -149,7 +149,7 @@ const SCENES: Record<SceneName, { title: string; credit: string }> = {
 /** A quiet Feed moves to another scene after five minutes on one. */
 const ROTATE_MS = 5 * 60_000;
 /** The transit: shutters close over the old scene, the new one swaps in behind them at the midpoint, then they open. */
-const TRANSIT_MS = 1600;
+const TRANSIT_MS = 4000;
 /** `s` / `Shift+S` step through the scenes in this order. */
 const ORDER = Object.keys(SCENES) as SceneName[];
 
@@ -237,7 +237,8 @@ function Stage({ loop, craft }: { loop: Loop; craft: Craft[] }) {
 
   return (
     <section className="hh-standby" data-size="full" aria-labelledby="standby-h">
-      <div key={scene} className="hh-standby-scene" data-scene={scene} data-leaving={(transit !== null && transit !== scene) || undefined}>
+      {/* Distinct key spaces: the arriving scene and the transit carrying it share a name mid-transit. */}
+      <div key={`scene-${scene}`} className="hh-standby-scene" data-scene={scene} data-leaving={(transit !== null && transit !== scene) || undefined}>
         {scene === "orbit" ? (
           <OrbitScene loop={loop} craft={craft} />
         ) : scene === "hold" ? (
@@ -262,7 +263,7 @@ function Stage({ loop, craft }: { loop: Loop; craft: Craft[] }) {
       ) : null}
       <p className="hh-standby-credit">{SCENES[scene].credit}</p>
       {transit ? (
-        <div key={transit} className="hh-standby-transit" aria-hidden="true">
+        <div key={`transit-${transit}`} className="hh-standby-transit" aria-hidden="true">
           <span className="hh-standby-shutter" data-edge="top"></span>
           <span className="hh-standby-shutter" data-edge="bottom"></span>
           <span className="hh-standby-transit-line"></span>

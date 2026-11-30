@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ReviewListEntry } from "../../../src/hub/engine.ts";
 import { reviewList } from "../api.ts";
 import { plural } from "../format.ts";
+import { Icon } from "../icons.tsx";
 import { linkClick } from "../router.ts";
 import { useStore } from "../store.ts";
 
@@ -13,6 +14,9 @@ const STATUS_WORDS: Record<ReviewListEntry["status"], string> = {
   closed: "Closed",
 };
 
+/** The shelf contents the Human closed, by Design Review and Draft count: a new or changed Draft brings it back. */
+const CLOSED_KEY = "hermes-hub.shelf-closed";
+
 /**
  * The Feed shelf (design-review-viewer spec: Drafts): Design Reviews holding unsent Comment Drafts and no
  * Pending Revision. Not Rounds: no index entry, no timer, no Send, never notifies, not in Feed counts.
@@ -21,6 +25,7 @@ export function Shelf() {
   const touched = useStore((s) => s.touched);
   const rounds = useStore((s) => s.rounds);
   const [entries, setEntries] = useState<ReviewListEntry[]>([]);
+  const [closed, setClosed] = useState(() => localStorage.getItem(CLOSED_KEY));
 
   useEffect(() => {
     let live = true;
@@ -33,12 +38,28 @@ export function Shelf() {
     };
   }, [touched, rounds]);
 
-  if (entries.length === 0) return null;
+  const signature = entries.map((r) => `${r.design_review_id}:${r.drafts}`).join(",");
+  if (entries.length === 0 || closed === signature) return null;
   return (
     <section className="hh-panel hh-feed-shelf hh-stack" aria-labelledby="shelf-h">
-      <h2 className="hh-heading-md" id="shelf-h">
-        Unsent Drafts
-      </h2>
+      <div className="hh-feed-shelf-head">
+        <h2 className="hh-heading-md" id="shelf-h">
+          Unsent Drafts
+        </h2>
+        <button
+          type="button"
+          className="hh-icon-button"
+          data-variant="ghost"
+          aria-label="Close Unsent Drafts"
+          title="Close until a Draft changes"
+          onClick={() => {
+            localStorage.setItem(CLOSED_KEY, signature);
+            setClosed(signature);
+          }}
+        >
+          <Icon name="x" />
+        </button>
+      </div>
       <p className="hh-body-sm">Drafts go out with the next Revision's Send.</p>
       <ul className="hh-feed-shelf-list">
         {entries.map((r) => {

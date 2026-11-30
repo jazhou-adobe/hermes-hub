@@ -413,7 +413,7 @@
 }
 /* The scene being left behind pushes in and flares as the transit shutters close over it. */
 .hh-standby-scene[data-leaving] {
-  animation: hh-standby-leave 0.8s var(--hh-easing-exit) both;
+  animation: hh-standby-leave 1.2s var(--hh-easing-standard) both;
 }
 
 /* The shell's nav and the Feed head float over the scene on smoked panels. */
@@ -1039,8 +1039,9 @@
 }
 
 /* ---------- Full: the transit between scenes ----------
- * 1.6 s: the shutters close over the old scene (0.64 s), hold shut while a phosphor scan line blooms across the seam
- * and the next scene's name prints under it, then open on the new scene as its own opening sequence plays. */
+ * 4 s, three beats: the shutters glide shut over the old scene as it pushes in and burns out (1.2 s); they hold shut
+ * while a phosphor scan line draws out from the centre, blooms, and the next scene's name prints under it (1.6 s, the
+ * scene swaps at the midpoint); then they part slowly on the new scene as its focus pull plays (1.2 s). */
 .hh-standby-transit {
   position: absolute;
   inset: 0;
@@ -1053,7 +1054,7 @@
   right: 0;
   height: 50%;
   background: black;
-  animation: hh-standby-shutter-top 1.6s both;
+  animation: hh-standby-shutter-top 4s both;
 }
 .hh-standby-shutter[data-edge='top'] {
   top: 0;
@@ -1072,7 +1073,7 @@
   height: var(--hh-border-width-thick);
   background: linear-gradient(90deg, transparent, var(--standby-ink) 20%, var(--hh-strip) 50%, var(--standby-ink) 80%, transparent);
   box-shadow: 0 0 1.5rem 0.25rem color-mix(in srgb, var(--standby-ink) 45%, transparent);
-  animation: hh-standby-scan 1.6s var(--hh-easing-standard) both;
+  animation: hh-standby-scan 4s var(--hh-easing-standard) both;
 }
 .hh-standby-transit-label {
   position: absolute;
@@ -1085,7 +1086,7 @@
   letter-spacing: var(--hh-letter-spacing-caps);
   text-transform: uppercase;
   white-space: nowrap;
-  animation: hh-standby-transit-label 1.6s var(--hh-easing-standard) both;
+  animation: hh-standby-transit-label 4s var(--hh-easing-standard) both;
 }
 .hh-standby-transit-label > span {
   margin-inline-end: var(--hh-space-2);
@@ -1335,9 +1336,9 @@
 }
 @keyframes hh-standby-leave {
   to {
-    opacity: 0.4;
-    filter: blur(0.5rem) brightness(1.6);
-    transform: scale(1.08);
+    opacity: 0.3;
+    filter: blur(0.75rem) brightness(1.8) saturate(0.6);
+    transform: scale(1.12);
   }
 }
 @keyframes hh-standby-shutter-top {
@@ -1345,10 +1346,10 @@
     transform: translateY(-100%);
     animation-timing-function: var(--hh-easing-standard);
   }
-  40%,
-  60% {
+  30%,
+  70% {
     transform: translateY(0);
-    animation-timing-function: var(--hh-easing-enter);
+    animation-timing-function: var(--hh-easing-drawer);
   }
   100% {
     transform: translateY(-100%);
@@ -1359,10 +1360,10 @@
     transform: translateY(100%);
     animation-timing-function: var(--hh-easing-standard);
   }
-  40%,
-  60% {
+  30%,
+  70% {
     transform: translateY(0);
-    animation-timing-function: var(--hh-easing-enter);
+    animation-timing-function: var(--hh-easing-drawer);
   }
   100% {
     transform: translateY(100%);
@@ -1370,33 +1371,38 @@
 }
 @keyframes hh-standby-scan {
   0%,
-  30% {
+  28% {
     opacity: 0;
     transform: scaleX(0);
   }
-  42%,
-  56% {
+  32% {
+    opacity: 1;
+  }
+  44%,
+  62% {
     opacity: 1;
     transform: scaleX(1);
   }
-  66%,
+  76%,
   100% {
     opacity: 0;
-    transform: scaleX(1) scaleY(10);
+    transform: scaleX(1) scaleY(14);
   }
 }
 @keyframes hh-standby-transit-label {
   0%,
-  36% {
+  38% {
     opacity: 0;
+    filter: blur(0.25rem);
     transform: translateY(var(--hh-space-2));
   }
-  44%,
-  56% {
+  48%,
+  64% {
     opacity: 1;
+    filter: none;
     transform: none;
   }
-  64%,
+  72%,
   100% {
     opacity: 0;
   }
@@ -1890,6 +1896,13 @@
 .hh-feed-shelf {
   position: relative;
   z-index: 1;
+}
+
+.hh-feed-shelf-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hh-space-2);
 }
 
 .hh-feed-shelf-list {

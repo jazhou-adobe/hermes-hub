@@ -54,7 +54,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
   - the root-relative-URL banner when `design.warnings[]` has `root_relative_urls`;
   - no render: the Hub makes no thumbnails in v1.
 - **The index entry** shows the callsign and title, with no Lock timer and no Lock soon: a Revision only waits.
-- **The Feed shelf** sits under the Feed and lists Design Reviews with unsent Drafts and no Pending Revision ("go out with the next Revision's Send"). Shelf entries are not Rounds: no index entry, no timer, no Send, and they never notify.
+- **The Feed shelf** sits under the Feed and lists Design Reviews with unsent Drafts and no Pending Revision ("go out with the next Revision's Send"). Shelf entries are not Rounds: no index entry, no timer, no Send, and they never notify. The Human can close it until its contents change ([viewer spec](design-review-viewer.md#drafts)).
 - **Standby** counts pending Revisions as Pending Rounds; a Feed holding only shelf entries still shows Standby.
 - A Revision that ends in place (superseded, cancelled) follows the rules above, with "Not sent" for its Verdicts, Pick and scores.
 
