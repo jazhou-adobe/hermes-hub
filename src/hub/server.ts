@@ -51,13 +51,16 @@ function problem(err: HubError): Response {
  * Browser guard (security spec): Host allowlist against DNS rebinding (loopback names, IP literals and
  * this machine's own name), same-origin and Fetch-Metadata checks against cross-site requests, and
  * JSON-only state changes. Requests without an Origin (CLI, shim, curl) pass the Origin check.
+ * `page`: a Command Center page, which a link on another site may open top-level.
  */
-function guard(req: Request, port: number): void {
+function guard(req: Request, port: number, page: boolean): void {
   const host = req.headers.get("host");
   if (!hostAllowed(host, port)) throw new HubError("forbidden", "Host not allowed");
   const origin = req.headers.get("origin");
   if (origin !== null && origin !== `http://${host}`) throw new HubError("forbidden", "cross-origin request refused");
-  if (req.headers.get("sec-fetch-site") === "cross-site") throw new HubError("forbidden", "cross-site request refused");
+  // A Command Center page may be opened top-level from a link on another site: a GET that becomes the document.
+  const topLevel = page && req.method === "GET" && req.headers.get("sec-fetch-mode") === "navigate" && req.headers.get("sec-fetch-dest") === "document";
+  if (req.headers.get("sec-fetch-site") === "cross-site" && !topLevel) throw new HubError("forbidden", "cross-site request refused");
   if (req.method !== "GET" && req.method !== "HEAD" && !JSON_TYPE.test(req.headers.get("content-type") ?? "")) {
     throw new HubError("forbidden", "state-changing requests must be application/json");
   }
@@ -200,7 +203,7 @@ export async function startServer(
   const development = process.env.NODE_ENV === "development";
 
   /** Runs the guard, maps HubErrors to RFC 9457 problems (anything else is a 500), logs, and adds nosniff. */
-  function handle<P extends string>(fn: Handler<P>): Handler<P> {
+  function handle<P extends string>(fn: Handler<P>, page = false): Handler<P> {
     return async (req, server) => {
       const path = new URL(req.url).pathname;
       const started = performance.now();
@@ -214,7 +217,7 @@ export async function startServer(
           }
           if (verdict === "denied") throw new HubError("auth_required", "sign in with the Hub's remote username and password");
         }
-        guard(req, server.port!);
+        guard(req, server.port!, page);
         res = await fn(req, server);
       } catch (err) {
         const hubErr = err instanceof HubError ? err : new HubError("internal", "internal error");
@@ -257,7 +260,7 @@ export async function startServer(
     };
   } else {
     const { index, assets } = await buildCommandCenter();
-    const page = handle((req) => new Response(index, { headers: { "Content-Type": index.type, "Content-Security-Policy": commandCenterCsp(req) } }));
+    const page = handle((req) => new Response(index, { headers: { "Content-Type": index.type, "Content-Security-Policy": commandCenterCsp(req) } }), true);
     ui = {
       "/": { GET: page },
       "/rounds/:id": { GET: page },
@@ -428,6 +431,9 @@ export async function startServer(
       },
       "/cc/design-reviews/:id/close": {
         POST: handle<"/cc/design-reviews/:id/close">((req) => Response.json(engine.closeDesignReview(req.params.id, "human"))),
+      },
+      "/cc/design-reviews/:id/delete": {
+        POST: handle<"/cc/design-reviews/:id/delete">((req) => Response.json(engine.deleteDesignReview(req.params.id))),
       },
       "/cc/design-reviews/:id/comment-drafts": {
         PUT: handle<"/cc/design-reviews/:id/comment-drafts">(async (req) => {

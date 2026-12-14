@@ -201,6 +201,9 @@ context for a non-visual decision.
   `revision_pending`, `{{hermes-hub}} wait` on the Round it names.
 - `{{hermes-hub}} review show <dr-id>` when you resume without the last Answer, or after a
   `design: null` Answer; `{{hermes-hub}} review close <dr-id>` when the work is abandoned.
+- **An app's design phase with its own server** (HTML in the app's repo, served on this Mac):
+  list every page in a manifest, submit `http://localhost:PORT/`, keep the server up, and loop
+  Revisions until the Human approves. Recipe in the reference's "Design phase" section.
 - **Rules:**
   - Bundles use relative URLs (Vite `base: './'`, no absolute `assetPrefix`). Don't pin the HMR
     host (`server.hmr.clientPort` or `host`).

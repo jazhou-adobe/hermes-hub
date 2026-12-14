@@ -1,6 +1,6 @@
 /**
- * The page × state Verdict words, "N of M approved" and the Draft count (design-review-viewer spec:
- * Verdicts, Drafts): one rule for the viewer, the Feed card and the Design Reviews page.
+ * The Verdict words, "N of M pages approved" and the Draft count (design-review-viewer spec: Verdicts,
+ * Drafts): one rule for the viewer, the Feed card and the Design Reviews page.
  */
 import type { Verdict } from "./types.ts";
 
@@ -50,12 +50,29 @@ export function verdictWord(scope: ScopeVerdict, draft: Verdict | undefined, pen
     : { word: `Rejected${at}`, tone: "destructive", approved: false };
 }
 
-/** "N of M approved": `drafts` maps `page/state` to its Round Draft Verdict while the Revision is Pending. */
-export function approvedCount(
+/**
+ * A page's Verdict word from its states' words. The Human approves or rejects a page as a whole once every
+ * state is right, and the viewer writes that one Verdict on each state; a state the Agent changed since
+ * shows the page as "Not reviewed (changed)" until the Human decides it again.
+ */
+export function pageWord(states: VerdictWord[]): VerdictWord {
+  const first = states[0]!;
+  if (states.every((w) => w.word === first.word)) return first;
+  if (states.some((w) => w.tone === "destructive")) return { word: "Rejected", tone: "destructive", approved: false };
+  if (states.some((w) => w.tone === "warning")) return { word: "Not reviewed (changed)", tone: "warning", approved: false };
+  if (states.every((w) => w.approved)) return { word: "Approved", tone: "success", approved: true };
+  const approved = states.filter((w) => w.approved).length;
+  return { word: approved ? `${approved} of ${states.length} states approved` : "Not reviewed", approved: false };
+}
+
+/** "N of M pages approved": `drafts` maps `page/state` to its Round Draft Verdict while the Revision is Pending. */
+export function pageCounts(
   scopes: (ScopeVerdict & { page: string; state: string })[],
   drafts: ReadonlyMap<string, Verdict>,
   pending: boolean,
   n: number,
-): number {
-  return scopes.filter((s) => verdictWord(s, drafts.get(`${s.page}/${s.state}`), pending, n).approved).length;
+): { approved: number; pages: number } {
+  const byPage = new Map<string, VerdictWord[]>();
+  for (const s of scopes) byPage.set(s.page, [...(byPage.get(s.page) ?? []), verdictWord(s, drafts.get(`${s.page}/${s.state}`), pending, n)]);
+  return { approved: [...byPage.values()].filter((words) => pageWord(words).approved).length, pages: byPage.size };
 }

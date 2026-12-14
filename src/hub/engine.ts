@@ -50,7 +50,7 @@ import {
 } from "../schema/validate.ts";
 import { contentsDir } from "../paths.ts";
 import { contentPath, contentsStats, ingest, probeDevServer, sweepOrphans, type StoredFile } from "./contents.ts";
-import { approvedCount, draftCount } from "../schema/review-counts.ts";
+import { draftCount, pageCounts } from "../schema/review-counts.ts";
 import { VERSION } from "../version.ts";
 import {
   buildPrompt,
@@ -194,9 +194,9 @@ export interface ReviewListEntry {
   title: string;
   status: Review["status"];
   latest_revision: number;
-  /** "N of M approved", counting the pending Revision's Round Draft Verdicts. */
+  /** "N of M pages approved": a page counts once every state is approved, Round Draft Verdicts included. */
   approved: number;
-  scope_count: number;
+  pages: number;
   open_comments: number;
   /** The Human's unsent Comment Drafts. */
   drafts: number;
@@ -1011,6 +1011,33 @@ export class Engine {
     return this.reviewOf(drId);
   }
 
+  /**
+   * The Human's Delete on a Closed Design Review (`POST /cc/design-reviews/:id/delete`): its Revisions'
+   * Rounds (Answered log entries included), Comments, threads, Verdicts and Drafts go, and Contents no
+   * other Revision refers to are unlinked. Only Closed ones: an Agent may still be working on any other.
+   */
+  deleteDesignReview(drId: string): { deleted: string; bytes_unlinked: number } {
+    const dr = this.designReviewRow(drId);
+    if (dr.status !== "closed") throw new HubError("review_not_closed", "Close the Design Review before deleting it", { status: dr.status });
+    const roundIds = this.db
+      .query<{ round_id: string }, [string]>("SELECT round_id FROM revisions WHERE design_review_id = ?")
+      .all(drId)
+      .map((r) => r.round_id);
+    this.db.transaction(() => {
+      for (const table of ["comment_thread", "comments", "scopes"]) this.db.query(`DELETE FROM ${table} WHERE design_review_id = ?`).run(drId);
+      for (const id of roundIds) {
+        for (const table of ["revision_files", "question_deadlines", "advisor_runs", "log_fts"]) this.db.query(`DELETE FROM ${table} WHERE round_id = ?`).run(id);
+      }
+      this.db.query("DELETE FROM revisions WHERE design_review_id = ?").run(drId);
+      for (const id of roundIds) this.db.query("DELETE FROM rounds WHERE id = ?").run(id);
+      this.db.query("DELETE FROM design_reviews WHERE id = ?").run(drId);
+    })();
+    const bytes_unlinked = this.sweepContents();
+    this.logger.log("info", "design_review.deleted", { design_review_id: drId, rounds: roundIds.length, bytes_unlinked });
+    this.emit(roundIds.map((round_id) => ({ type: "round.removed", round_id })));
+    return { deleted: drId, bytes_unlinked };
+  }
+
   /** The viewer's one read (`GET /cc/design-reviews/:id`): the latest Revision, its renders, every thread, the Drafts and History. */
   reviewViewer(drId: string): ReviewViewerView {
     const dr = this.designReviewRow(drId);
@@ -1084,8 +1111,7 @@ export class Engine {
         title: dr.title,
         status: dr.status,
         latest_revision: rev.n,
-        approved: approvedCount(scopes, drafts, pending !== null, rev.n),
-        scope_count: scopes.length,
+        ...pageCounts(scopes, drafts, pending !== null, rev.n),
         open_comments: this.openCommentCount(dr.id),
         drafts: draftCount(JSON.parse(dr.comment_drafts)),
         pending: pending ? { round_id: pending.round_id, callsign: callsigns.get(pending.session_id) ?? pending.session_id } : null,
@@ -1998,6 +2024,13 @@ export class Engine {
       }
       revisions_pruned = toPrune.length;
     }
+    const bytes_unlinked = this.sweepContents();
+    this.logger.log("info", "contents.pruned", { revisions: revisions_pruned, bytes_unlinked });
+    return { revisions_pruned, bytes_unlinked };
+  }
+
+  /** Unlinks `contents/sha256/` files no unpruned Revision's manifest refers to; returns the bytes freed. */
+  private sweepContents(): number {
     const live = new Set(
       this.db
         .query<{ sha256: string }, []>(
@@ -2006,9 +2039,7 @@ export class Engine {
         .all()
         .map((r) => r.sha256),
     );
-    const bytes_unlinked = sweepOrphans(this.contents, live);
-    this.logger.log("info", "contents.pruned", { revisions: revisions_pruned, bytes_unlinked });
-    return { revisions_pruned, bytes_unlinked };
+    return sweepOrphans(this.contents, live);
   }
 
   // ── Policies ────────────────────────────────────────────────────────────

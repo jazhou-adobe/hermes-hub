@@ -13,7 +13,7 @@ This spec covers **behaviour only**: layout, states, actions and keys. Visuals c
 |---|---|
 | **`/reviews/<dr_id>`** | The viewer. It always shows the **latest Revision** of the Design Review, whatever its status. |
 | `/rounds/<id>` of the latest Revision | Opens the viewer on that Design Review (`/reviews/<dr_id>`). |
-| **Design Reviews** page `/reviews` (side nav) | Every Design Review: title, status (In review / Open / Approved / Rejected / Closed), latest Revision, "N of M approved", open Comments, Draft count. Sorted by last activity. A row opens `/reviews/<dr_id>`. |
+| **Design Reviews** page `/reviews` (side nav) | Every Design Review: title, status (In review / Open / Approved / Rejected / Closed), latest Revision, "N of M pages approved", open Comments, Draft count. Sorted by last activity. A row opens `/reviews/<dr_id>`; a Closed row also carries **Delete** (see [Send, Dismiss, Redirect, Close review](#send-dismiss-redirect-close-review)). |
 | Feed card | A pending Revision's compact card (command-center spec), with **Open viewer** and page × state chips that open the viewer on that page × state. |
 | Feed shelf | Design Reviews with unsent Drafts (see [Drafts](#drafts)). |
 
@@ -21,25 +21,26 @@ An unknown `dr_id` shows the Command Center's not-found state.
 
 ## Layout: Rail
 
-- **Left column, page × states:** grouped by page in the Revision's `pages[]` order. The column header shows **"N of M approved"** (page × states whose latest Verdict is approve, over all page × states of the latest Revision). Each entry shows its Verdict word ("Approved", "Approved in Rev 2", "Rejected", "Not reviewed", "Not reviewed (changed)"), its open-Comment count and a "changed" mark when listed in `changed[]`. A **"Page removed"** group lists page × states that a later Revision no longer has but that still hold open Comments.
+- **Left column, pages:** grouped by page in the Revision's `pages[]` order. The column header shows **"N of M pages approved"**. Each page heading shows the page's Verdict word ("Approved", "Approved in Rev 2", "Rejected", "Not reviewed", "Not reviewed (changed)", "N of M states approved"); under it, each state shows its open-Comment count and a "changed" mark when listed in `changed[]`. A **"Page removed"** group lists page × states that a later Revision no longer has but that still hold open Comments. The **◂** button in its header (or `p`) folds the column to a strip at the edge; the strip's **▸** unfolds it.
 - **Centre, the stage:** the frame under the toolbar.
 - **Right, the feedback rail**, with three tabs:
 
 | Tab | Holds |
 |---|---|
-| **This page/state** | Its Verdict (approve / reject / clear), its scores (Revisions without variants), its threads, its Drafts and the composer |
+| **This page/state** | Its page's Verdict (approve / reject / clear, for every state of the page), its scores (Revisions without variants), its threads, its Drafts and the composer |
 | **Overall** | The overall Verdict, the Pick, the score grid and the Round note |
 | **History** | Earlier Revisions' feedback (see [History](#history)) |
 
-- **The action bar** sits at the bottom of the feedback rail: **Send**, **Dismiss**, **Redirect** and **Close review**, all acting on the same Round Draft as the Feed card. It shows only while a Revision is Pending; on an Open, Approved, Rejected or Closed Design Review only **Close review** remains (hidden once Closed).
-- **The head** shows the status word, the callsign, `<review title> · Rev n`, the source (path or URL), `source_ref` when given, and the Revision's `context` (Markdown).
+- **The action bar** sits at the bottom of the feedback rail: **Send**, **Dismiss**, **Redirect** and **Close review**, all acting on the same Round Draft as the Feed card. It shows only while a Revision is Pending; on an Open, Approved or Rejected Design Review only **Close review** remains, and on a Closed one **Delete review** takes its place.
+- **The rail folds** with the **▸** button beside its tabs (or `]`) to a strip at the right edge, so the stage takes its width; the strip's **◂** or `c` unfolds it. While it is folded and a Revision is Pending, the toolbar carries **Send**.
+- **The head** is one line: the status word, the callsign, `<review title> · Rev n`, and the source (path or URL) with `source_ref` when given, truncated with the full text on hover. **Context** opens the Revision's `context` (Markdown) in a panel under it.
 
 ## Layout: Board
 
 - **`b`** (or the toolbar's Board toggle) swaps the stage for the Board; `b` again returns to Rail.
-- **One tile per page × state,** or per page × state × variant when the Revision has variants, in `pages[]` order. Each tile is labelled with its page × state (and variant), its Verdict word and its open-Comment count.
+- **One tile per page,** or per page × variant when the Revision has variants, in `pages[]` order, showing the page's first state. Each tile is labelled with its page (and variant), its page Verdict word and the open-Comment count across its states.
 - **Live, lazy tiles:** each tile is a live frame, loaded when it scrolls into view. **At most 8 tiles are live at once.** A tile scrolled out of view unloads to a placeholder (its label and "Scroll to load"), and reloads when it comes back. When more than 8 are in view, the 8 nearest the top stay live.
-- **Clicking a tile** opens that page × state (and variant) in Rail.
+- **Clicking a tile** opens that page's first state (and variant) in Rail.
 - The Hub renders **no thumbnails** in v1; the Board uses the same frames as Rail, at the current viewport preset, scaled to the tile.
 
 ## Toolbar
@@ -102,11 +103,11 @@ ADR 0005.
 
 ## Verdicts, Pick and scores
 
-- **Page × state Verdict:** approve, reject or none, set on its tab or with `a` / `r`. Each Verdict records the Revision it was given on.
+- **Page Verdict:** approve, reject or none, set on the page's tab or with `a` / `r`. The Human approves a page once all its states are right; the viewer writes the one Verdict on every state of the page, so the Answer's `scopes` still carries one Verdict per page × state. Each Verdict records the Revision it was given on.
   - A Verdict carried from an earlier Revision shows **"Approved in Rev N"** (or "Rejected in Rev N").
-  - A page × state listed in the Revision's `changed[]` resets to **"Not reviewed (changed)"**.
-  - A page × state counts as approved when its latest Verdict is approve, whatever Comments are open.
-- **"N of M approved"** counts page × states, in the left column, on the Feed card and on the Design Reviews page.
+  - A state listed in the Revision's `changed[]` resets to **"Not reviewed (changed)"**, and so does its page until the Human decides the page again.
+  - A page counts as approved when every state's latest Verdict is approve, whatever Comments are open.
+- **"N of M pages approved"** counts pages, in the left column, on the Feed card (whose chips are one per page) and on the Design Reviews page.
 - **Overall Verdict** (Overall tab): Approve, Reject or none, optional and independent of the page × state Verdicts. Approve gives Approved, Reject gives Rejected; none leaves the Design Review Open after Send (changes requested). Open Comments still go to the Agent either way.
 - **Pick** (Overall tab, only with variants): one variant, or **Mix** of two or more with a note, or none. The `recommended` marker is shown; nothing is preselected. An overall Approve may come with a Mix.
 - **Score grid** (only when the Revision has a `rubric`): columns are the Rubric's criteria, with the scale's labels when given.
@@ -130,6 +131,7 @@ ADR 0005.
 | **Dismiss** | Optional note | Ends the Revision as dismissed. Comment Drafts stay on the Design Review; Verdicts, Pick and scores are kept as "Not sent"; Carries do not apply. |
 | **Redirect** | A "do this instead" message | As Dismiss, with the message. |
 | **Close review** | Confirmation | Cancels a Pending Revision and ends the Design Review as Closed. |
+| **Delete review** | A Closed Design Review; confirmation | `POST /cc/design-reviews/:id/delete` removes it from the Hub: its Revisions' Rounds (and their Answered log entries), Comments, threads, Verdicts and Drafts, and the Contents files no other Revision refers to. Any other status fails `review_not_closed` (409): an Agent may still send the next Revision. Earlier backups keep a copy. The viewer then opens the Design Reviews page. |
 
 - **After Send** the viewer stays on the Design Review (now Open, Approved or Rejected) and a toast offers **Next**: the next pending Revision in Feed order. With none, the toast has no Next.
 - The Feed card's action bar does the same on the same Draft.
@@ -157,11 +159,12 @@ They follow the single-key switch in Settings and never fire in a text field, ex
 | Key | Action |
 |---|---|
 | `j` / `k` | Next / previous page × state |
-| `a` / `r` | Approve / reject the current page × state |
+| `a` / `r` | Approve / reject the current page (all its states) |
 | `c` | Comment on the current page × state (focuses the composer) |
 | `v` | Cycle the viewport (1440 → 834 → 390) |
 | `t` | Cycle the theme (Light → Dark → System) |
 | `b` | Board / Rail |
+| `p` / `]` | Hide / show the Pages column / the Feedback rail |
 | `f` | Full screen |
 | `Esc` | Leave full screen |
 | `⌘↵` / `Ctrl↵` | Send |
@@ -175,6 +178,7 @@ They follow the single-key switch in Settings and never fire in a text field, ex
 | Fit / 100% | Last used, per browser |
 | Theme | Last used, per browser; starts at **System** |
 | Rail / Board | Last used, per browser |
+| Pages column, Feedback rail shown or hidden | Last used, per browser |
 | Current page × state | Per Design Review, per browser |
 
 Drafts are not browser state: they are saved to the Hub.

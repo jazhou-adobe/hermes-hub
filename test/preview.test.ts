@@ -166,17 +166,17 @@ describe("dev-server Revisions (revision-contents spec §1, §7)", () => {
     expect(again.origin).toBe(preview.origin);
     expect((await post(h.url, "/cc/previews", { round_id: rev.round_id, to: "/admin" })).status).toBe(404);
 
-    // The token trades once for the session cookie and a redirect to the page.
+    // The token trades once for the session cookie and a page that refreshes to the target (no HTTP redirect).
     const enter = await fetch(again.enter_url, { redirect: "manual" });
-    expect(enter.status).toBe(302);
-    expect(enter.headers.get("location")).toBe("/pricing?billing=annual");
+    expect(enter.status).toBe(200);
     expect(enter.headers.get("set-cookie")).toMatch(/^hermes_preview=[\w-]{22}; HttpOnly; SameSite=Strict; Path=\/$/);
+    expect(await enter.text()).toContain(`<meta http-equiv="refresh" content="0;url=/pricing?billing=annual">`);
     expect((await fetch(again.enter_url, { redirect: "manual" })).status).toBe(403);
     // `to` never leaves the preview origin.
     const offsite = await (await post(h.url, "/cc/previews", { round_id: rev.round_id })).json();
     const evil = new URL(offsite.enter_url);
     evil.searchParams.set("to", "//evil.example/");
-    expect((await fetch(evil, { redirect: "manual" })).headers.get("location")).toBe("/");
+    expect(await (await fetch(evil, { redirect: "manual" })).text()).toContain(`content="0;url=/"`);
   });
 
   test("the proxy rewrites headers only: Host/Origin/Referer in; framing, cookies and redirects out", async () => {

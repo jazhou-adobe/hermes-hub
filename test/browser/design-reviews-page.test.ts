@@ -126,7 +126,7 @@ describe.skipIf(!enabled)("the Design Reviews page (Chrome)", () => {
         expect(status).toContain("In review");
         expect(status).toContain(callsign);
         expect(rev).toBe("Rev 1");
-        expect(approved).toBe("0 of 2 approved");
+        expect(approved).toBe("0 of 2 pages approved");
         expect(comments).toBe("0");
         expect(draftCell).toBe(draftWord);
         expect(at).toMatch(/\d\d:\d\d/);

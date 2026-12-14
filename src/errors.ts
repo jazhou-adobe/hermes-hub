@@ -23,6 +23,7 @@ export const HTTP_STATUS: Record<string, number> = {
   revision_pending: 409,
   source_unreachable: 422,
   unsupported_source: 422,
+  review_not_closed: 409,
 };
 
 /** CLI exit codes (transports spec). */

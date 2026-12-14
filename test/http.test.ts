@@ -158,6 +158,18 @@ describe("browser guard (security spec)", () => {
     expect((await res.json()).code).toBe("forbidden");
   });
 
+  test("a link on another site opens a Command Center page; the same request to /cc/* is still refused", async () => {
+    const { url } = await up();
+    const followed = { "Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document" };
+    const page = await fetch(`${url}/reviews/dr_any`, { headers: followed });
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    const framed = await fetch(`${url}/reviews/dr_any`, { headers: { ...followed, "Sec-Fetch-Dest": "iframe" } });
+    expect(framed.status).toBe(403);
+    const api = await fetch(`${url}/cc/rounds`, { headers: followed });
+    expect(api.status).toBe(403);
+  });
+
   test("an Origin matching the Hub's own passes", async () => {
     const { url } = await up();
     const res = await fetch(`${url}/v1/hub`, { headers: { Origin: url } });

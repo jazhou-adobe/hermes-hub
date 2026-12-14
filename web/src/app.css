@@ -1529,30 +1529,140 @@
    D2 (#66) was resolved locally, so every rule below is a gap listed in web/preview/GAPS.md ("Design
    Review viewer"). Tokens only; no new values beyond layout sizes. */
 .hh-viewer {
+  --hh-viewer-scopes: minmax(11rem, 14rem);
+  --hh-viewer-rail: minmax(18rem, 22rem);
   display: grid;
-  grid-template-columns: minmax(12rem, 16rem) minmax(0, 1fr) minmax(20rem, 26rem);
+  grid-template-columns: var(--hh-viewer-scopes) minmax(0, 1fr) var(--hh-viewer-rail);
   grid-template-rows: auto minmax(0, 1fr);
   grid-template-areas:
     'head head head'
     'scopes stage rail';
-  gap: var(--hh-density-gap);
+  gap: var(--hh-space-2) var(--hh-density-gap);
   height: calc(100dvh - var(--hub-app-bar-height, 3.5rem) - 2 * var(--hh-density-inset));
   min-height: 32rem;
 }
 
-.hh-viewer-head {
-  grid-area: head;
+/* A folded panel leaves a strip at its edge; the strip's button unfolds it. */
+.hh-viewer[data-scopes='collapsed'] {
+  --hh-viewer-scopes: var(--hh-button-min-target);
+}
+
+.hh-viewer[data-rail='collapsed'] {
+  --hh-viewer-rail: var(--hh-button-min-target);
+}
+
+/* Touch or narrow: the page list lives in the Pages sheet, so its column goes. */
+.hh-viewer[data-scopes='off'] {
+  grid-template-columns: minmax(0, 1fr) var(--hh-viewer-rail);
+  grid-template-areas:
+    'head head'
+    'stage rail';
+}
+
+.hh-viewer-rail[hidden] {
+  display: none;
+}
+
+.hh-viewer-strip {
   display: flex;
   flex-direction: column;
-  gap: var(--hh-space-1);
+  align-items: center;
+  min-height: 0;
+}
+
+.hh-viewer-strip[data-side='scopes'] {
+  grid-area: scopes;
+  border-right: var(--hh-border-width-thin) solid var(--hh-border);
+}
+
+.hh-viewer-strip[data-side='rail'] {
+  grid-area: rail;
+  border-left: var(--hh-border-width-thin) solid var(--hh-border);
+}
+
+.hh-viewer-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--hh-space-2);
+}
+
+.hh-viewer-panel-head > .hh-tabs {
+  flex: 1;
+  min-width: 0;
+}
+
+.hh-viewer-panel-toggle {
+  flex: none;
+}
+
+/* One line: status, Agent, title, source; the Revision's context opens on demand. */
+.hh-viewer-head {
+  grid-area: head;
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hh-space-1) var(--hh-space-2);
+  min-width: 0;
 }
 
 .hh-viewer-head h1:focus:not(:focus-visible) {
   outline: none;
 }
 
+.hh-viewer-title {
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hh-viewer-source {
-  overflow-wrap: anywhere;
+  min-width: 0;
+  max-width: 48ch;
+  overflow: hidden;
+  color: var(--hh-muted-foreground);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hh-viewer-context > summary {
+  list-style: none;
+}
+
+.hh-viewer-context > summary::-webkit-details-marker {
+  display: none;
+}
+
+.hh-viewer-context[open] > summary {
+  background: var(--hh-surface-shelf);
+}
+
+.hh-viewer-context-body {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  max-width: min(72ch, 100%);
+  max-height: 50vh;
+  margin-top: var(--hh-space-1);
+  padding: var(--hh-space-3);
+  overflow: auto;
+  border: var(--hh-border-width-thin) solid var(--hh-border);
+  border-radius: var(--hh-radius-md);
+  background: var(--hh-surface-panel);
+  box-shadow: var(--hh-shadow);
+}
+
+.hh-viewer-page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--hh-space-1) var(--hh-space-2);
+  margin: 0 0 var(--hh-space-1);
 }
 
 .hh-viewer-scopes {
@@ -1622,7 +1732,12 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--hh-space-2) var(--hh-space-4);
+  gap: var(--hh-space-1) var(--hh-space-3);
+}
+
+.hh-viewer-toolbar-end {
+  gap: var(--hh-space-1);
+  margin-left: auto;
 }
 
 .hh-viewer-toggles {
@@ -1832,13 +1947,7 @@
   margin: 0;
 }
 
-/* Touch or narrow: the page × state list lives in the Pages sheet, so its column goes. */
-.hh-viewer[data-sheet='true'] {
-  grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
-  grid-template-areas:
-    'head head'
-    'stage rail';
-}
+/* The Pages sheet's list has no column chrome. */
 
 .hh-viewer-sheet .hh-viewer-scopes {
   padding: 0;
@@ -1847,7 +1956,8 @@
 
 @media (max-width: 64rem) {
   .hh-viewer,
-  .hh-viewer[data-sheet='true'] {
+  .hh-viewer[data-scopes='off'],
+  .hh-viewer[data-rail='collapsed'] {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: none;
     grid-template-areas: 'head' 'stage' 'rail';
@@ -1861,6 +1971,11 @@
   .hh-viewer-scopes,
   .hh-viewer-rail {
     padding: 0;
+    border: 0;
+  }
+
+  .hh-viewer-strip[data-side='rail'] {
+    flex-direction: row;
     border: 0;
   }
 }

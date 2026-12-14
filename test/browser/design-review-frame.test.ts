@@ -109,7 +109,7 @@ describe.skipIf(!enabled)("a Revision in the Command Center (Chrome)", () => {
     expect(result).toEqual({ origin: "null", storage: "v", cc: "blocked", parent: "blocked" });
     expect(await page.$eval(".hh-viewer iframe.hh-design-frame", (f) => f.getAttribute("sandbox"))).not.toContain("allow-same-origin");
 
-    // The compact card: no render, chips with their Verdict words, the facts, Open viewer, Close review.
+    // The compact card: no render, one chip per page with its Verdict word, the facts, Open viewer, Close review.
     await page.goto(`${url}/`, { waitUntil: "load" });
     const card = `li[id="${round_id}"]`;
     await page.waitForSelector(`${card} .hh-revision-chip`);
@@ -117,11 +117,11 @@ describe.skipIf(!enabled)("a Revision in the Command Center (Chrome)", () => {
     expect(await page.$eval(card, (e) => e.textContent)).toContain("Pending · Design Review");
     const chips = await page.$$eval(`${card} .hh-revision-chip`, (as) => as.map((a) => [a.getAttribute("href"), a.textContent]));
     expect(chips).toEqual([
-      [`/reviews/${design_review_id}?at=home/default`, "Home · DefaultNot reviewed"],
-      [`/reviews/${design_review_id}?at=pricing/monthly`, "Pricing · MonthlyNot reviewed"],
+      [`/reviews/${design_review_id}?at=home/default`, "HomeNot reviewed"],
+      [`/reviews/${design_review_id}?at=pricing/monthly`, "PricingNot reviewed"],
     ]);
     const facts = await page.$eval(`${card} .hh-revision-facts`, (e) => e.textContent);
-    expect(facts).toContain("0 of 2 approved");
+    expect(facts).toContain("0 of 2 pages approved");
     expect(facts).toContain("0 open Comments");
     expect(facts).toContain("0 Drafts");
     expect(await page.$eval(`${card} .hh-alert`, (e) => e.textContent)).toContain("1 file use root-relative URLs and may not load: pricing.html");

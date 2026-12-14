@@ -235,14 +235,14 @@ describe.skipIf(!enabled)("the Design Review viewer (Chrome)", () => {
     await page.goto(`${url}/reviews/${rev1.design_review_id}`, { waitUntil: "load" });
     await page.waitForSelector(".hh-viewer iframe.hh-design-frame");
 
-    // b: one tile per page × state × variant; opening Pricing · Monthly · Bold returns to Rail there.
+    // b: one tile per page × variant; opening Pricing · Bold returns to Rail on its first state.
     await page.keyboard.press("b");
     await page.waitForSelector(".hh-viewer-tile");
     expect(await page.$$eval(".hh-viewer-tile .hh-label", (els) => els.map((e) => e.textContent))).toEqual([
-      "Home · Default · Calm",
-      "Home · Default · Bold",
-      "Pricing · Monthly · Calm",
-      "Pricing · Monthly · Bold",
+      "Home · Calm",
+      "Home · Bold",
+      "Pricing · Calm",
+      "Pricing · Bold",
     ]);
     await page.waitForSelector(".hh-viewer-tile[data-live='true'] iframe");
     await page.$eval(".hh-viewer-tile:nth-of-type(4) .hh-viewer-tile-open", (b) => (b as HTMLButtonElement).click());

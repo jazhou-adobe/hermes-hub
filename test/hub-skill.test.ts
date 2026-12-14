@@ -182,7 +182,7 @@ describe("the Hub Skill's content", () => {
     }
     expect(rounds).toBe(2);
     expect(answers).toBe(2);
-    expect(manifests).toBe(3);
+    expect(manifests).toBe(4);
   });
 
   test("the MCP instructions and each tool description fit Claude Code's 2 KiB description cap", () => {

@@ -126,6 +126,40 @@ viewport nearest its pixel width, with no theme toggle.
 {{hermes-hub}} review submit /Users/me/habit-ios/design/shots --title "Habit app onboarding" --manifest /tmp/hermes-onboarding/rev1.json --label onboarding --out /tmp/hermes-onboarding/answer1.json
 ```
 
+## Design phase: an app's own server
+
+Use this when the designs live in the app's repo and are served by the app's own HTTP process on
+this Mac. The Hub is the review tool; the app builds none of its own.
+
+1. **Serve** the design folder on a free loopback port, in the background, and keep it running
+   for the whole Design Review: `python3 -m http.server 8123 --bind 127.0.0.1` from the folder,
+   or the app's own `vite`/`next dev`. Only `http://localhost`, `127.0.0.1` or `[::1]` URLs with
+   a port are accepted.
+2. **List every page** in the manifest, one target per page × state. The viewer frames only the
+   targets you declare, so a page missing from `pages` cannot be reviewed:
+
+   ```json
+   {
+     "context": "Checkout redesign, Rev 1: cart and payment.",
+     "pages": [
+       { "id": "cart", "label": "Cart", "states": [
+         { "id": "default", "target": "cart.html" },
+         { "id": "empty", "label": "Empty cart", "target": "cart.html?state=empty" }
+       ] },
+       { "id": "payment", "label": "Payment", "states": [ { "id": "default", "target": "payment.html" } ] }
+     ]
+   }
+   ```
+
+3. **Submit** as a background job:
+   `{{hermes-hub}} review submit http://localhost:8123/ --title "Checkout" --manifest /tmp/hermes-checkout/rev1.json --source-ref "$(git rev-parse --short HEAD)" --label checkout --out /tmp/hermes-checkout/answer1.json`.
+   The Human steps through the pages, comments on each page × state, and sends once: the
+   Answer's `design.comments` holds every open Comment with its `page`, `state` and `text`.
+4. **Execute** every open Comment in the app's repo. The server keeps serving the edited files.
+5. **Next Revision** with `--review <dr-id>`: the same `pages`, `changed` listing each page ×
+   state you touched, and one `carry` per Comment (`resolved`, `declined` with the reason, or
+   `reply`). Repeat until `design.status` is `approved` or `rejected`, then stop the server.
+
 ## The Answer (hermes.answer/v2)
 
 `outcome` is `answered`, `dismissed`, `redirected` (follow `message`) or `cancelled`; never

@@ -162,21 +162,25 @@ export class Previews {
     const remote = !isLoopback(server.requestIP(req)?.address);
     if (remote && !(await this.options.remoteAllowed())) return text(403, "remote access is off until a password is set");
 
-    // The only path the proxy answers itself: trade a one-time token for the preview cookie.
+    // The only path the proxy answers itself: trade a one-time token for the preview cookie. The page then
+    // moves on by itself: Firefox marks the target of a redirect in a frame from another port
+    // `Sec-Fetch-Site: cross-site`, which the guard above refuses; a refresh started by this document is same-origin.
     if (url.pathname === "/__hermes/enter") {
       const token = url.searchParams.get("t") ?? "";
       const expires = this.tokens.get(token);
       this.tokens.delete(token);
       if (expires === undefined || expires <= Date.now()) return text(403, "this preview link has expired: reopen it from the Command Center");
       const to = url.searchParams.get("to") ?? "/";
+      const target = (isLocalPath(to) ? to : "/").replace(/[&"<>]/g, (c) => `&#${c.charCodeAt(0)};`);
       const session = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64url");
       this.sessions.add(session);
-      return new Response(null, {
-        status: 302,
+      return new Response(`<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${target}">`, {
+        status: 200,
         headers: {
-          Location: isLocalPath(to) ? to : "/",
+          "Content-Type": "text/html; charset=utf-8",
           "Set-Cookie": `${PREVIEW_COOKIE}=${session}; HttpOnly; SameSite=Strict; Path=/`,
           "Cache-Control": "no-store",
+          "Referrer-Policy": "no-referrer",
         },
       });
     }

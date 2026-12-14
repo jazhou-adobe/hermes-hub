@@ -381,9 +381,9 @@ describe("R5 · the viewer's read and the Human's Close review", () => {
     expect(card).toMatchObject({ source: expect.stringMatching(/site$/), open_comments: 0 });
     expect(card.scopes.map((s: { page: string; state: string; state_label: string }) => `${s.page}/${s.state}`)).toEqual(["home/default", "pricing/monthly", "pricing/annual"]);
     expect(card.frame).toBeUndefined(); // the compact card has no render (command-center spec)
-    expect(await list()).toMatchObject([{ design_review_id: dr, status: "in_review", latest_revision: 1, approved: 0, scope_count: 3, drafts: 0, pending: { round_id: rev1.round_id, callsign: expect.any(String) } }]);
+    expect(await list()).toMatchObject([{ design_review_id: dr, status: "in_review", latest_revision: 1, approved: 0, pages: 2, drafts: 0, pending: { round_id: rev1.round_id, callsign: expect.any(String) } }]);
 
-    // "N of M approved" counts the pending Revision's Round Draft; Drafts count the Comment Drafts.
+    // "N of M pages approved" counts the pending Revision's Round Draft; Drafts count the Comment Drafts.
     await put(url, `/cc/rounds/${rev1.round_id}/draft`, { design: { scopes: [{ page: "home", state: "default", verdict: "approve" }], pick: { variant: "B" } } });
     await put(url, `/cc/design-reviews/${dr}/comment-drafts`, { new: [{ page: "home", state: "default", variant: "A", text: "Tighter", viewport: 1440, theme: "light" }], resolve: [], reopen: [], withdraw: [] });
     expect((await list())[0]).toMatchObject({ approved: 1, drafts: 1 });
@@ -409,6 +409,38 @@ describe("R5 · the viewer's read and the Human's Close review", () => {
     const rows = await list();
     expect(rows.map((r: { design_review_id: string }) => r.design_review_id)).toEqual([dr, other.design_review_id]);
     expect(rows[0]).toMatchObject({ status: "open", latest_revision: 2, approved: 1, open_comments: 1, drafts: 0, pending: null });
+  });
+
+  test("Delete: only a Closed Design Review; its Rounds, Comments and unshared Contents go, another Review's files stay", async () => {
+    const { url, dir, token } = await up();
+    const site = bundle(dir);
+    const doc = { schema: "hermes.round/v2", source: { path: site }, pages: PAGES, variants: VARIANTS };
+    const gone = await (await submitRevision(url, token, { ...doc, review_title: "Gone" })).json();
+    const kept = await (await submitRevision(url, token, { ...doc, review_title: "Kept" })).json();
+    await put(url, `/cc/design-reviews/${gone.design_review_id}/comment-drafts`, { new: [{ page: "home", state: "default", variant: "A", text: "Tighter", viewport: 1440, theme: "light" }], resolve: [], reopen: [], withdraw: [] });
+    expect((await post(url, `/cc/rounds/${gone.round_id}/send`, { overall: { verdict: null } })).status).toBe(200);
+
+    // Open (changes requested) is refused: the Agent may still send the next Revision.
+    const refused = await post(url, `/cc/design-reviews/${gone.design_review_id}/delete`, {});
+    expect(refused.status).toBe(409);
+    expect((await refused.json()).code).toBe("review_not_closed");
+
+    expect((await post(url, `/cc/design-reviews/${gone.design_review_id}/close`, {})).status).toBe(200);
+    expect((await post(url, `/cc/design-reviews/${gone.design_review_id}/delete`, {})).status).toBe(200);
+    expect((await fetch(`${url}/cc/design-reviews/${gone.design_review_id}`)).status).toBe(404);
+    expect((await (await fetch(`${url}/cc/design-reviews`)).json()).reviews.map((r: { design_review_id: string }) => r.design_review_id)).toEqual([kept.design_review_id]);
+    expect((await fetch(`${url}/cc/rounds/${gone.round_id}`)).status).toBe(404);
+
+    // The same files back the other Design Review, so they are still served.
+    const v = await (await fetch(`${url}/cc/design-reviews/${kept.design_review_id}`)).json();
+    const frame = await fetch(`${url}${v.scopes[0].frames[0].src}`);
+    expect(frame.status).toBe(200);
+    expect(await frame.text()).toContain("<html>notebook home</html>");
+
+    // Once no Revision refers to them, the files are unlinked.
+    await post(url, `/cc/design-reviews/${kept.design_review_id}/close`, {});
+    expect((await (await post(url, `/cc/design-reviews/${kept.design_review_id}/delete`, {})).json()).bytes_unlinked).toBeGreaterThan(0);
+    expect((await fetch(`${url}${v.scopes[0].frames[0].src}`)).status).toBe(404);
   });
 
   test("screenshots render as images with their pixel width", async () => {

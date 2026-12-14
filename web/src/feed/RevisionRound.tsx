@@ -1,6 +1,6 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
 import type { FeedRoundView } from "../../../src/hub/engine.ts";
-import { approvedCount, draftCount, verdictWord } from "../../../src/schema/review-counts.ts";
+import { draftCount, pageCounts, pageWord, verdictWord } from "../../../src/schema/review-counts.ts";
 import type { Verdict } from "../../../src/schema/types.ts";
 import { closeReview, dismissRound, redirectRound, saveDraft, sendRevision } from "../api.ts";
 import { plural, projectLabel } from "../format.ts";
@@ -57,7 +57,7 @@ export function RevisionRound({
   const pending = view.status === "pending";
   const draftVerdicts = new Map<string, Verdict>();
   for (const s of view.draft?.design?.scopes ?? []) if (s.verdict !== undefined) draftVerdicts.set(`${s.page}/${s.state}`, s.verdict);
-  const approved = approvedCount(revision.scopes, draftVerdicts, pending, revision.n);
+  const counts = pageCounts(revision.scopes, draftVerdicts, pending, revision.n);
   const changed = revision.n > 1 ? revision.scopes.filter((s) => s.changed) : [];
   const drafts = draftCount(revision.comment_drafts);
   const rootRelativeFiles = revision.warnings.filter((w) => w.code === "root_relative_urls").flatMap((w) => w.files);
@@ -221,7 +221,7 @@ export function RevisionRound({
               </p>
               <ul className="hh-revision-facts">
                 <li>
-                  {approved} of {revision.scopes.length} approved
+                  {counts.approved} of {plural(counts.pages, "page")} approved
                 </li>
                 <li>{plural(revision.open_comments, "open Comment")}</li>
                 {revision.n > 1 ? (
@@ -232,16 +232,15 @@ export function RevisionRound({
                 ) : null}
                 <li>{plural(drafts, "Draft")}</li>
               </ul>
-              <ul className="hh-revision-chips" aria-label="Pages and states">
-                {revision.scopes.map((s) => {
-                  const w = verdictWord(s, draftVerdicts.get(`${s.page}/${s.state}`), pending, revision.n);
-                  const to = `/reviews/${encodeURIComponent(drId)}?at=${encodeURIComponent(s.page)}/${encodeURIComponent(s.state)}`;
+              <ul className="hh-revision-chips" aria-label="Pages">
+                {[...Map.groupBy(revision.scopes, (s) => s.page).values()].map((states) => {
+                  const first = states[0]!;
+                  const w = pageWord(states.map((s) => verdictWord(s, draftVerdicts.get(`${s.page}/${s.state}`), pending, revision.n)));
+                  const to = `/reviews/${encodeURIComponent(drId)}?at=${encodeURIComponent(first.page)}/${encodeURIComponent(first.state)}`;
                   return (
-                    <li key={`${s.page}/${s.state}`}>
+                    <li key={first.page}>
                       <a className="hh-chip hh-revision-chip" href={to} onClick={linkClick(to)}>
-                        <span>
-                          {s.page_label} · {s.state_label}
-                        </span>
+                        <span>{first.page_label}</span>
                         <span className="hh-badge" data-tone={w.tone}>
                           {w.word}
                         </span>

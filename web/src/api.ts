@@ -80,6 +80,8 @@ export const removeFromFeed = (id: string): Promise<void> => post(`/cc/rounds/${
 /** The Design Review viewer (design-review-viewer spec). */
 export const reviewViewer = (id: string): Promise<ReviewViewerView> => getJson(`/cc/design-reviews/${encodeURIComponent(id)}`);
 export const closeReview = (id: string): Promise<void> => post(`/cc/design-reviews/${encodeURIComponent(id)}/close`, undefined);
+/** Deletes a Closed Design Review, its Rounds and the Contents no other Revision uses. */
+export const deleteReview = (id: string): Promise<void> => post(`/cc/design-reviews/${encodeURIComponent(id)}/delete`, undefined);
 /** `POST /cc/previews`: a dev-server Revision's frame URL (revision-contents spec §7). */
 export interface PreviewFrameView {
   /** The Preview port's origin on the host this page was loaded from. */

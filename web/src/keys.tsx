@@ -21,10 +21,11 @@ export const KEY_MAP: [string, string][] = [
 /** The Design Review viewer's keys (design-review-viewer spec: Keys). */
 export const VIEWER_KEY_MAP: [string, string][] = [
   ["j / k", "Next / previous page × state"],
-  ["a / r", "Approve / reject the current page × state (again to undo)"],
+  ["a / r", "Approve / reject the current page, all its states (again to undo)"],
   ["c", "Comment on the current page × state"],
   ["v", "Cycle the viewport (1440 → 834 → 390)"],
   ["t", "Cycle the theme (Light → Dark → System)"],
+  ["p / ]", "Hide / show the Pages column / the Feedback rail"],
   ["f", "Full screen; Esc leaves"],
   ["⌘↵ / Ctrl↵", "Send the pending Revision"],
 ];

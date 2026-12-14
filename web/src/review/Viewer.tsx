@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { HistoryEntry, ReviewViewerView, ViewerFrame, ViewerScope } from "../../../src/hub/engine.ts";
-import { draftCount, verdictWord, type VerdictWord } from "../../../src/schema/review-counts.ts";
+import { draftCount, pageWord, verdictWord, type VerdictWord } from "../../../src/schema/review-counts.ts";
 import type { CarryEntryDoc, CommentDoc, Review, RubricDoc, VariantDoc } from "../../../src/schema/types.ts";
 import type { CommentDraftsDoc, DesignDraftValue, Draft, ScopeDraft } from "../../../src/schema/validate.ts";
-import { closeReview, dismissRound, openPreview, redirectRound, reviewViewer, saveCommentDrafts, saveDraft, sendRevision } from "../api.ts";
+import { closeReview, deleteReview, dismissRound, openPreview, redirectRound, reviewViewer, saveCommentDrafts, saveDraft, sendRevision } from "../api.ts";
 import { hhmm, OUTCOME_WORDS, plural } from "../format.ts";
 import { Icon } from "../icons.tsx";
 import { isTextField } from "../keys.tsx";
@@ -49,9 +49,12 @@ interface Prefs {
   theme: ThemeChoice;
   variants: "side" | "one";
   layout: "rail" | "board";
+  /** The Pages column and the Feedback rail, each shown or hidden to give the design more room. */
+  pagesColumn: boolean;
+  feedback: boolean;
 }
 const PREFS_KEY = "hermes-hub.viewer";
-const DEFAULT_PREFS: Prefs = { viewport: 1440, fit: true, theme: "system", variants: "side", layout: "rail" };
+const DEFAULT_PREFS: Prefs = { viewport: 1440, fit: true, theme: "system", variants: "side", layout: "rail", pagesColumn: true, feedback: true };
 
 function loadPrefs(): Prefs {
   try {
@@ -62,6 +65,8 @@ function loadPrefs(): Prefs {
       theme: THEMES.some(([t]) => t === saved.theme) ? (saved.theme as ThemeChoice) : DEFAULT_PREFS.theme,
       variants: saved.variants === "one" ? "one" : "side",
       layout: saved.layout === "board" ? "board" : "rail",
+      pagesColumn: saved.pagesColumn !== false,
+      feedback: saved.feedback !== false,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -330,12 +335,39 @@ function ViewerBody({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const closeDialog = useRef<HTMLDialogElement>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  async function remove() {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteReview(drId);
+      announce(`Design Review deleted: ${data.title}`);
+      navigate("/reviews");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  }
   const framesRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const pagesDialog = useRef<HTMLDialogElement>(null);
 
   const words = new Map(data.scopes.map((s) => [keyOf(s), verdictWord(s, scopeDraftOf(design, keyOf(s))?.verdict, pending !== null, n)]));
-  const approved = [...words.values()].filter((w) => w.approved).length;
+  const pages = new Map<string, { label: string; scopes: ViewerScope[] }>();
+  for (const s of data.scopes) {
+    const p = pages.get(s.page) ?? { label: s.page_label, scopes: [] };
+    p.scopes.push(s);
+    pages.set(s.page, p);
+  }
+  // Verdicts are per page (design-review-viewer spec: Verdicts): one Verdict, written on each of its states.
+  const pageWords = new Map([...pages].map(([id, p]) => [id, pageWord(p.scopes.map((s) => words.get(keyOf(s))!))]));
+  const approved = [...pageWords.values()].filter((w) => w.approved).length;
+  const approvedText = `${approved} of ${plural(pages.size, "page")} approved`;
+  /** The page's Round Draft Verdict when every state holds the same one. */
+  const pageDraft = (page: string): ScopeDraft["verdict"] | undefined => {
+    const verdicts = pages.get(page)!.scopes.map((s) => scopeDraftOf(design, keyOf(s))?.verdict);
+    return verdicts.every((v) => v === verdicts[0]) ? verdicts[0] : undefined;
+  };
   const openCount = (key: string) => data.comments.filter((c) => c.status === "open" && keyOf(c) === key).length;
   const pendingDrafts = draftCount(drafts);
 
@@ -390,8 +422,8 @@ function ViewerBody({
 
   function toggleVerdict(verdict: "approve" | "reject" | null) {
     if (!pending || !scope) return;
-    const now = scopeDraftOf(design, current)?.verdict;
-    updateDesign(withScope(design, scope, now === verdict ? { verdict: undefined } : { verdict, ...stamp }));
+    const patch = pageDraft(scope.page) === verdict ? { verdict: undefined } : { verdict, ...stamp };
+    updateDesign(pages.get(scope.page)!.scopes.reduce((d, s) => withScope(d, s, patch), design));
   }
 
   function step(delta: number) {
@@ -421,10 +453,13 @@ function ViewerBody({
     else if ((k === "a" || k === "r") && pending && scope) toggleVerdict(k === "a" ? "approve" : "reject");
     else if (k === "c" && scope) {
       setTab("scope");
+      setPrefs((p) => ({ ...p, feedback: true }));
       requestAnimationFrame(() => composerRef.current?.focus());
     } else if (k === "v" && !imagePreset) setPrefs((p) => ({ ...p, viewport: VIEWPORTS[(VIEWPORTS.indexOf(p.viewport) + 1) % VIEWPORTS.length]! }));
     else if (k === "t" && !imageMode) setPrefs((p) => ({ ...p, theme: THEMES[(THEMES.findIndex(([t]) => t === p.theme) + 1) % THEMES.length]![0] }));
     else if (k === "b") setPrefs((p) => ({ ...p, layout: p.layout === "board" ? "rail" : "board" }));
+    else if (k === "p" && !sheet) setPrefs((p) => ({ ...p, pagesColumn: !p.pagesColumn }));
+    else if (k === "]") setPrefs((p) => ({ ...p, feedback: !p.feedback }));
     else if (k === "f") fullScreen(framesRef.current);
     else return;
     e.preventDefault();
@@ -435,12 +470,6 @@ function ViewerBody({
     return () => document.removeEventListener("keydown", on);
   }, []);
 
-  const pages = new Map<string, { label: string; scopes: ViewerScope[] }>();
-  for (const s of data.scopes) {
-    const p = pages.get(s.page) ?? { label: s.page_label, scopes: [] };
-    p.scopes.push(s);
-    pages.set(s.page, p);
-  }
   const variantLabel = (v: string | null) => (v === null ? null : (variants.find((x) => x.id === v)?.label ?? v));
   const frames = scope ? (prefs.variants === "one" && scope.frames.length > 1 ? scope.frames.filter((f) => f.variant === shownVariant).slice(0, 1) : scope.frames) : [];
   const shownFrames = frames.length ? frames : (scope?.frames.slice(0, 1) ?? []);
@@ -468,38 +497,43 @@ function ViewerBody({
   ] as const;
 
   const scopeNav = (
-    <nav className="hh-viewer-scopes" aria-label="Pages and states">
-      <p className="hh-label hh-viewer-scopes-head">
-        {approved} of {data.scopes.length} approved
-      </p>
-      {[...pages.entries()].map(([pageId, page]) => (
-        <section key={pageId} className="hh-viewer-scope-group" aria-label={page.label}>
-          <h2 className="hh-label">{page.label}</h2>
-          <ul className="hh-viewer-scope-list">
-            {page.scopes.map((s) => {
-              const key = keyOf(s);
-              const w = words.get(key)!;
-              const open = openCount(key);
-              return (
-                <li key={key}>
-                  <button type="button" className="hh-viewer-scope" aria-current={key === current ? "true" : undefined} onClick={() => pick(key)}>
-                    <span className="hh-viewer-scope-name">{s.state_label}</span>
-                    <span className="hh-badge" data-tone={w.tone}>
-                      {w.word}
-                    </span>
-                    {open ? <span className="hh-mono-sm">{plural(open, "open Comment")}</span> : null}
-                    {s.changed ? (
-                      <span className="hh-badge" data-tone="info">
-                        changed
-                      </span>
-                    ) : null}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-      ))}
+    <nav className="hh-viewer-scopes" id="viewer-scopes" aria-label="Pages and states">
+      <div className="hh-viewer-panel-head">
+        <p className="hh-label hh-viewer-scopes-head">{approvedText}</p>
+        {sheet ? null : <PanelToggle open name="pages" keyName="p" controls="viewer-scopes" onToggle={() => setPrefs((p) => ({ ...p, pagesColumn: false }))} />}
+      </div>
+      {[...pages.entries()].map(([pageId, page]) => {
+        const pw = pageWords.get(pageId)!;
+        return (
+          <section key={pageId} className="hh-viewer-scope-group" aria-label={page.label}>
+            <h2 className="hh-label hh-viewer-page-head">
+              <span>{page.label}</span>
+              <span className="hh-badge" data-tone={pw.tone}>
+                {pw.word}
+              </span>
+            </h2>
+            <ul className="hh-viewer-scope-list">
+              {page.scopes.map((s) => {
+                const key = keyOf(s);
+                const open = openCount(key);
+                return (
+                  <li key={key}>
+                    <button type="button" className="hh-viewer-scope" aria-current={key === current ? "true" : undefined} onClick={() => pick(key)}>
+                      <span className="hh-viewer-scope-name">{s.state_label}</span>
+                      {open ? <span className="hh-mono-sm">{plural(open, "open Comment")}</span> : null}
+                      {s.changed ? (
+                        <span className="hh-badge" data-tone="info">
+                          changed
+                        </span>
+                      ) : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
       {data.removed.length ? (
         <section className="hh-viewer-scope-group" aria-label="Page removed">
           <h2 className="hh-label">Page removed</h2>
@@ -522,33 +556,44 @@ function ViewerBody({
       ) : null}
     </nav>
   );
+  const source = `${data.revision.source}${data.revision.source_ref ? ` · ${data.revision.source_ref}` : ""}`;
 
   return (
-    <section className="hh-viewer" aria-labelledby="viewer-h" data-sheet={sheet ? "true" : undefined}>
+    <section
+      className="hh-viewer"
+      aria-labelledby="viewer-h"
+      data-sheet={sheet ? "true" : undefined}
+      data-scopes={sheet ? "off" : prefs.pagesColumn ? undefined : "collapsed"}
+      data-rail={prefs.feedback ? undefined : "collapsed"}
+    >
       <header className="hh-viewer-head">
-        <div className="hh-row">
-          <span className="hh-badge" data-tone={STATUS[data.status].tone}>
-            {STATUS[data.status].word}
-          </span>
-          {pending ? <Callsign name={pending.session.callsign} /> : null}
-          <h1 className="hh-heading-md" id="viewer-h" tabIndex={-1}>
-            {data.title} · Rev {n}
-          </h1>
-        </div>
-        <p className="hh-mono-sm hh-viewer-source">
-          {data.revision.source}
-          {data.revision.source_ref ? ` · ${data.revision.source_ref}` : ""}
-        </p>
-        {data.revision.context ? <Markdown className="hh-body-sm hh-prose" text={data.revision.context} /> : null}
+        <span className="hh-badge" data-tone={STATUS[data.status].tone}>
+          {STATUS[data.status].word}
+        </span>
+        {pending ? <Callsign name={pending.session.callsign} /> : null}
+        <h1 className="hh-heading-md hh-viewer-title" id="viewer-h" tabIndex={-1}>
+          {data.title} · Rev {n}
+        </h1>
+        <code className="hh-mono-sm hh-viewer-source" title={source}>
+          {source}
+        </code>
+        {data.revision.context ? (
+          <details className="hh-viewer-context">
+            <summary className="hh-button" data-size="sm" data-variant="ghost">
+              Context
+            </summary>
+            <Markdown className="hh-body-sm hh-prose hh-viewer-context-body" text={data.revision.context} />
+          </details>
+        ) : null}
         {sheet ? (
-          <p className="hh-row">
-            <button type="button" className="hh-button" aria-haspopup="dialog" onClick={() => pagesDialog.current?.showModal()}>
+          <>
+            <button type="button" className="hh-button" data-size="sm" aria-haspopup="dialog" onClick={() => pagesDialog.current?.showModal()}>
               <Icon name="menu" /> Pages
             </button>
             <span className="hh-body-sm">
-              {scopeTitle} · {approved} of {data.scopes.length} approved
+              {scopeTitle} · {approvedText}
             </span>
-          </p>
+          </>
         ) : null}
       </header>
 
@@ -562,12 +607,16 @@ function ViewerBody({
           </div>
           <div className="hh-overlay-body">{scopeNav}</div>
         </dialog>
-      ) : (
+      ) : prefs.pagesColumn ? (
         scopeNav
+      ) : (
+        <div className="hh-viewer-strip" data-side="scopes">
+          <PanelToggle open={false} name="pages" keyName="p" controls="viewer-scopes" onToggle={() => setPrefs((p) => ({ ...p, pagesColumn: true }))} />
+        </div>
       )}
 
       <PreviewContext.Provider value={upstream ? { roundId: data.revision.round_id, upstream } : null}>
-      <section className="hh-viewer-stage" aria-label={board ? "Board: every page × state" : `Design: ${scopeTitle}`}>
+      <section className="hh-viewer-stage" aria-label={board ? "Board: every page" : `Design: ${scopeTitle}`}>
         <div className="hh-viewer-toolbar" role="toolbar" aria-label="View">
           <ToggleGroup label="Viewport">
             {VIEWPORTS.filter((v) => imagePreset === null || v === imagePreset).map((v) => (
@@ -625,6 +674,13 @@ function ViewerBody({
           <button type="button" className="hh-button" data-size="sm" aria-keyshortcuts="f" onClick={() => fullScreen(framesRef.current)}>
             Full screen <kbd className="hh-kbd" aria-hidden="true">f</kbd>
           </button>
+          {pending && !prefs.feedback ? (
+            <span className="hh-row hh-viewer-toolbar-end">
+              <button type="button" className="hh-button" data-size="sm" data-variant="primary" aria-keyshortcuts="Meta+Enter Control+Enter" aria-disabled={offline || busy || undefined} onClick={send}>
+                <Icon name="send" /> Send
+              </button>
+            </span>
+          ) : null}
         </div>
         {warnings.length ? (
           <div className="hh-alert" data-tone="warning" role="note">
@@ -637,10 +693,14 @@ function ViewerBody({
         {board ? (
           <Board
             rootRef={framesRef}
-            scopes={data.scopes}
-            current={current}
-            words={words}
-            openCount={openCount}
+            pages={[...pages].map(([id, p]) => ({
+              id,
+              label: p.label,
+              scope: p.scopes[0]!,
+              word: pageWords.get(id)!,
+              open: p.scopes.reduce((sum, s) => sum + openCount(keyOf(s)), 0),
+            }))}
+            currentPage={scope?.page ?? null}
             variantLabel={variantLabel}
             viewportOf={(f) => nearestPreset(f.kind === "image" ? f.width : null) ?? prefs.viewport}
             theme={theme}
@@ -682,7 +742,13 @@ function ViewerBody({
       </section>
       </PreviewContext.Provider>
 
-      <aside className="hh-viewer-rail" aria-label="Feedback">
+      {prefs.feedback ? null : (
+        <div className="hh-viewer-strip" data-side="rail">
+          <PanelToggle open={false} name="feedback" keyName="]" controls="viewer-rail" onToggle={() => setPrefs((p) => ({ ...p, feedback: true }))} />
+        </div>
+      )}
+      <aside className="hh-viewer-rail" id="viewer-rail" aria-label="Feedback" hidden={!prefs.feedback}>
+        <div className="hh-viewer-panel-head">
         <div className="hh-tabs" role="tablist" aria-label="Feedback">
           {tabs.map(([t, label], i) => (
             <button
@@ -707,6 +773,8 @@ function ViewerBody({
             </button>
           ))}
         </div>
+          <PanelToggle open name="feedback" keyName="]" controls="viewer-rail" onToggle={() => setPrefs((p) => ({ ...p, feedback: false }))} />
+        </div>
         <div className="hh-tab-panel hh-viewer-rail-body" role="tabpanel" id={`viewer-panel-${tab}`} aria-labelledby={`viewer-tab-${tab}`}>
           {tab === "scope" ? (
             <ScopeTab
@@ -714,7 +782,10 @@ function ViewerBody({
               title={scopeTitle}
               scopeRef={scopeRef}
               scope={scope}
-              word={scope ? words.get(current)! : null}
+              word={scope ? pageWords.get(scope.page)! : null}
+              pageLabel={scope?.page_label ?? scopeRef.page}
+              stateCount={scope ? pages.get(scope.page)!.scopes.length : 0}
+              pageVerdict={scope ? pageDraft(scope.page) : undefined}
               draft={scopeDraftOf(design, current)}
               pending={pending !== null}
               rubric={variants.length ? undefined : rubric}
@@ -840,7 +911,8 @@ function ViewerBody({
         <div className="hh-answer-bar hh-viewer-actions">
           <div className="hh-answer-bar-row">
             <span className="hh-mono-sm">
-              {approved} of {data.scopes.length} approved{pendingDrafts ? ` · ${plural(pendingDrafts, "Draft")}` : ""}
+              {approvedText}
+              {pendingDrafts ? ` · ${plural(pendingDrafts, "Draft")}` : ""}
             </span>
             <span className="hh-row">
               {pending ? (
@@ -869,7 +941,11 @@ function ViewerBody({
                 <button type="button" className="hh-button" data-size="sm" data-variant="ghost" onClick={() => closeDialog.current?.showModal()}>
                   Close review
                 </button>
-              ) : null}
+              ) : (
+                <button type="button" className="hh-button" data-size="sm" data-variant="destructive" disabled={busy} onClick={() => deleteDialog.current?.showModal()}>
+                  <Icon name="trash" /> Delete review
+                </button>
+              )}
               {pending ? (
                 <button
                   type="button"
@@ -923,16 +999,86 @@ function ViewerBody({
           </button>
         </div>
       </dialog>
+      <DeleteReviewDialog dialogRef={deleteDialog} title={data.title} revisions={n} onDelete={() => void remove()} />
     </section>
   );
 }
 
+/** Confirms deleting a Closed Design Review: nothing on this Hub keeps it afterwards. */
+export function DeleteReviewDialog({
+  dialogRef,
+  title,
+  revisions,
+  onDelete,
+}: {
+  dialogRef: RefObject<HTMLDialogElement | null>;
+  title: string;
+  revisions: number;
+  onDelete: () => void;
+}) {
+  return (
+    <dialog ref={dialogRef} className="hh-dialog" aria-labelledby="delete-review-h">
+      <div className="hh-overlay-head">
+        <h2 className="hh-heading-md" id="delete-review-h">
+          Delete {title}?
+        </h2>
+      </div>
+      <div className="hh-overlay-body hh-stack">
+        <p className="hh-body">
+          Its {plural(revisions, "Revision")}, Comments, Verdicts and Answered log entries are deleted from this Hub, with any files no other Design Review uses. Backups
+          taken before now still hold a copy.
+        </p>
+      </div>
+      <div className="hh-overlay-foot">
+        <button type="button" className="hh-button" onClick={() => dialogRef.current?.close()}>
+          Keep it
+        </button>
+        <button
+          type="button"
+          className="hh-button"
+          data-variant="destructive"
+          onClick={() => {
+            dialogRef.current?.close();
+            onDelete();
+          }}
+        >
+          <Icon name="trash" /> Delete review
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/**
+ * Folds or unfolds a side panel: inside the open panel it points outward ("Hide pages"); on the strip a
+ * folded panel leaves at its edge it points back in ("Show pages").
+ */
+function PanelToggle({ open, name, keyName, controls, onToggle }: { open: boolean; name: "pages" | "feedback"; keyName: string; controls: string; onToggle: () => void }) {
+  const label = `${open ? "Hide" : "Show"} ${name}`;
+  const outward = name === "pages" ? "arrow-left" : "arrow-right";
+  const inward = name === "pages" ? "arrow-right" : "arrow-left";
+  return (
+    <button
+      type="button"
+      className="hh-button hh-viewer-panel-toggle"
+      data-size="sm"
+      data-variant="ghost"
+      aria-expanded={open}
+      aria-controls={open ? controls : undefined}
+      aria-keyshortcuts={keyName}
+      title={`${label} (${keyName})`}
+      onClick={onToggle}
+    >
+      <Icon name={open ? outward : inward} />
+      <span className="hh-visually-hidden">{label}</span>
+    </button>
+  );
+}
+
+/** A toolbar group named for assistive tech only: its buttons (1440, Fit, Dark…) say what they set. */
 function ToggleGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
     <span className="hh-row hh-viewer-toggles" role="group" aria-label={label}>
-      <span className="hh-mono-sm" aria-hidden="true">
-        {label}
-      </span>
       {children}
     </span>
   );
@@ -1054,15 +1200,14 @@ function ImageFrame({ src, viewport, fit, title }: { src: string; viewport: View
 // ── Board ──────────────────────────────────────────────────────────────────────────────────
 
 /**
- * One live tile per page × state (× variant), loaded when it scrolls into view; at most LIVE_TILES at
- * once, the ones nearest the top. The rest show their label and "Scroll to load" (design-review-viewer spec: Layout: Board).
+ * One live tile per page (× variant), showing the page's first state, loaded when it scrolls into view; at
+ * most LIVE_TILES at once, the ones nearest the top. The rest show their label and "Scroll to load"
+ * (design-review-viewer spec: Layout: Board). A tile opens its page in Rail.
  */
 function Board({
   rootRef,
-  scopes,
-  current,
-  words,
-  openCount,
+  pages,
+  currentPage,
   variantLabel,
   viewportOf,
   theme,
@@ -1070,17 +1215,15 @@ function Board({
   onOpen,
 }: {
   rootRef: RefObject<HTMLDivElement | null>;
-  scopes: ViewerScope[];
-  current: string;
-  words: ReadonlyMap<string, VerdictWord>;
-  openCount: (key: string) => number;
+  pages: { id: string; label: string; scope: ViewerScope; word: VerdictWord; open: number }[];
+  currentPage: string | null;
   variantLabel: (v: string | null) => string | null;
   viewportOf: (f: ViewerFrame) => Viewport;
   theme: "light" | "dark";
   frameTitle: (s: ViewerScope, f: ViewerFrame) => string;
   onOpen: (key: string, variant: string | null) => void;
 }) {
-  const tiles = scopes.flatMap((s) => s.frames.map((f) => ({ id: `${keyOf(s)}|${f.variant ?? ""}`, scope: s, frame: f })));
+  const tiles = pages.flatMap((p) => p.scope.frames.map((f) => ({ id: `${p.id}|${f.variant ?? ""}`, page: p, frame: f })));
   const ids = tiles.map((t) => t.id).join("\n");
   const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
@@ -1107,26 +1250,23 @@ function Board({
   return (
     <div className="hh-viewer-board" ref={rootRef}>
       <ul className="hh-viewer-tiles">
-        {tiles.map(({ id, scope, frame }) => {
-          const key = keyOf(scope);
-          const w = words.get(key)!;
-          const open = openCount(key);
-          const label = `${scope.page_label} · ${scope.state_label}${frame.variant !== null ? ` · ${variantLabel(frame.variant)}` : ""}`;
+        {tiles.map(({ id, page, frame }) => {
+          const label = `${page.label}${frame.variant !== null ? ` · ${variantLabel(frame.variant)}` : ""}`;
           return (
-            <li key={id} className="hh-viewer-tile" data-tile={id} data-live={live.has(id) ? "true" : "false"} aria-current={key === current ? "true" : undefined}>
+            <li key={id} className="hh-viewer-tile" data-tile={id} data-live={live.has(id) ? "true" : "false"} aria-current={page.id === currentPage ? "true" : undefined}>
               <p className="hh-row hh-viewer-tile-head">
                 <span className="hh-label">{label}</span>
-                <span className="hh-badge" data-tone={w.tone}>
-                  {w.word}
+                <span className="hh-badge" data-tone={page.word.tone}>
+                  {page.word.word}
                 </span>
-                {open ? <span className="hh-mono-sm">{plural(open, "open Comment")}</span> : null}
+                {page.open ? <span className="hh-mono-sm">{plural(page.open, "open Comment")}</span> : null}
               </p>
               {live.has(id) && frame.src ? (
-                <Render frame={frame} src={frame.src} viewport={viewportOf(frame)} fit theme={theme} title={frameTitle(scope, frame)} tile />
+                <Render frame={frame} src={frame.src} viewport={viewportOf(frame)} fit theme={theme} title={frameTitle(page.scope, frame)} tile />
               ) : (
                 <p className="hh-body-sm hh-viewer-tile-placeholder">{frame.src ? "Scroll to load" : "No longer served"}</p>
               )}
-              <button type="button" className="hh-viewer-tile-open" onClick={() => onOpen(key, frame.variant)}>
+              <button type="button" className="hh-viewer-tile-open" onClick={() => onOpen(keyOf(page.scope), frame.variant)}>
                 <span className="hh-visually-hidden">Open {label} in Rail</span>
               </button>
             </li>
@@ -1297,13 +1437,21 @@ function ScopeTab({
   stamp,
   composerRef,
   onVerdict,
+  pageLabel,
+  stateCount,
+  pageVerdict,
   onScores,
   onDrafts,
 }: {
   title: string;
   scopeRef: { page: string; state: string };
   scope: ViewerScope | null;
+  /** The page's Verdict word: Verdicts are per page. */
   word: VerdictWord | null;
+  pageLabel: string;
+  stateCount: number;
+  /** The page's Round Draft Verdict when all its states hold the same one. */
+  pageVerdict: ScopeDraft["verdict"] | undefined;
   draft: ScopeDraft | undefined;
   pending: boolean;
   rubric: RubricDoc | undefined;
@@ -1359,20 +1507,25 @@ function ScopeTab({
       {scope && word ? (
         <fieldset className="hh-field hh-viewer-verdict" disabled={!pending}>
           <legend className="hh-label">
-            Verdict ·{" "}
+            Page verdict ·{" "}
             <span className="hh-badge" data-tone={word.tone}>
               {word.word}
             </span>
           </legend>
+          {stateCount > 1 ? (
+            <p className="hh-body-sm">
+              Applies to all {stateCount} states of {pageLabel}.
+            </p>
+          ) : null}
           {pending ? (
             <div className="hh-row">
-              <button type="button" className="hh-button" data-size="sm" aria-pressed={draft?.verdict === "approve"} aria-keyshortcuts="a" onClick={() => onVerdict("approve")}>
-                <Icon name="check" /> Approve <kbd className="hh-kbd" aria-hidden="true">a</kbd>
+              <button type="button" className="hh-button" data-size="sm" aria-pressed={pageVerdict === "approve"} aria-keyshortcuts="a" onClick={() => onVerdict("approve")}>
+                <Icon name="check" /> Approve page <kbd className="hh-kbd" aria-hidden="true">a</kbd>
               </button>
-              <button type="button" className="hh-button" data-size="sm" aria-pressed={draft?.verdict === "reject"} aria-keyshortcuts="r" onClick={() => onVerdict("reject")}>
-                <Icon name="x" /> Reject <kbd className="hh-kbd" aria-hidden="true">r</kbd>
+              <button type="button" className="hh-button" data-size="sm" aria-pressed={pageVerdict === "reject"} aria-keyshortcuts="r" onClick={() => onVerdict("reject")}>
+                <Icon name="x" /> Reject page <kbd className="hh-kbd" aria-hidden="true">r</kbd>
               </button>
-              <button type="button" className="hh-button" data-size="sm" data-variant="ghost" aria-pressed={draft?.verdict === null} onClick={() => onVerdict(null)}>
+              <button type="button" className="hh-button" data-size="sm" data-variant="ghost" aria-pressed={pageVerdict === null} onClick={() => onVerdict(null)}>
                 Clear
               </button>
             </div>

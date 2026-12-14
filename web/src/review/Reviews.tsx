@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReviewListEntry } from "../../../src/hub/engine.ts";
-import { reviewList } from "../api.ts";
+import { deleteReview, reviewList } from "../api.ts";
 import { Callsign } from "../feed/Round.tsx";
 import { hhmm, plural } from "../format.ts";
+import { Icon } from "../icons.tsx";
 import { linkClick } from "../router.ts";
-import { useStore } from "../store.ts";
+import { announce, useStore } from "../store.ts";
+import { DeleteReviewDialog } from "./Viewer.tsx";
 
 const STATUS: Record<ReviewListEntry["status"], { word: string; tone: string }> = {
   in_review: { word: "In review", tone: "pending" },
@@ -28,6 +30,9 @@ export function Reviews() {
   // A new Revision, a Send or a Draft touches a Round; refetch so the list follows without a reload.
   const touched = useStore((s) => s.touched?.n ?? 0);
   const inFeed = useStore((s) => s.rounds.length);
+  const [deleted, setDeleted] = useState(0);
+  const [doomed, setDoomed] = useState<ReviewListEntry | null>(null);
+  const deleteDialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -43,7 +48,17 @@ export function Reviews() {
     return () => {
       cancelled = true;
     };
-  }, [touched, inFeed]);
+  }, [touched, inFeed, deleted]);
+
+  async function remove(r: ReviewListEntry) {
+    try {
+      await deleteReview(r.design_review_id);
+      announce(`Design Review deleted: ${r.title}`);
+      setDeleted((n) => n + 1);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }
 
   return (
     <section className="hh-page" aria-labelledby="reviews-h">
@@ -83,6 +98,9 @@ export function Reviews() {
                 <th scope="col">Open Comments</th>
                 <th scope="col">Drafts</th>
                 <th scope="col">Last activity</th>
+                <th scope="col">
+                  <span className="hh-visually-hidden">Actions</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -112,12 +130,28 @@ export function Reviews() {
                     </td>
                     <td className="hh-mono">Rev {r.latest_revision}</td>
                     <td className="hh-mono">
-                      {r.approved} of {r.scope_count} approved
+                      {r.approved} of {plural(r.pages, "page")} approved
                     </td>
                     <td className="hh-mono">{r.open_comments}</td>
                     <td className="hh-mono">{r.drafts ? plural(r.drafts, "Draft") : "None"}</td>
                     <td className="hh-mono">
                       <time dateTime={r.activity_at}>{activity(r.activity_at)}</time>
+                    </td>
+                    <td>
+                      {r.status === "closed" ? (
+                        <button
+                          type="button"
+                          className="hh-button"
+                          data-size="sm"
+                          data-variant="ghost"
+                          onClick={() => {
+                            setDoomed(r);
+                            deleteDialog.current?.showModal();
+                          }}
+                        >
+                          <Icon name="trash" /> Delete<span className="hh-visually-hidden"> {r.title}</span>
+                        </button>
+                      ) : null}
                     </td>
                   </tr>
                 );
@@ -126,6 +160,7 @@ export function Reviews() {
           </table>
         </div>
       ) : null}
+      <DeleteReviewDialog dialogRef={deleteDialog} title={doomed?.title ?? ""} revisions={doomed?.latest_revision ?? 0} onDelete={() => doomed && void remove(doomed)} />
     </section>
   );
 }
