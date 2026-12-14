@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="100 100 824 824">
+  <!-- Same mark as the macOS app icon (macos/make-icon.swift): slate tile, Hermes-orange ring and H. -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c3843"/>
+      <stop offset="1" stop-color="#161c22"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#g)"/>
+  <circle cx="512" cy="512" r="263" fill="none" stroke="#d9773a" stroke-width="34"/>
+  <g fill="#d9773a">
+    <rect x="326" y="362" width="66" height="300" rx="12"/>
+    <rect x="632" y="362" width="66" height="300" rx="12"/>
+    <rect x="391" y="487" width="242" height="50"/>
+  </g>
+</svg>
