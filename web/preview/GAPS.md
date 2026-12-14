@@ -54,6 +54,19 @@ Legend: **Reused** = already specified and used as is. **Composed** = built here
 
 - **Long config path in `.hh-config-source`.** The read-only config line has `flex-wrap` but no wrap rule for its children, so a long `config.toml` path (one unbroken mono word, e.g. under a temp `HERMES_HUB_HOME`) widened Settings to 503 px at a 390 px viewport. Hub glue in `web/src/app.css`: `.hh-config-source > * { min-width: 0; overflow-wrap: anywhere }`. Master should add it to `.hh-config-source`.
 
+## Simplified surfaces (not yet in the master)
+
+The owner asked for fewer borders and lines (design review, 2026-12-14). Hub glue at the end of `web/src/app.css`, tokens only; the master should adopt it or answer it:
+
+- **Kept:** the strip holder with its tab and timer, the thick recommended and chosen option boundaries, alert tone edges, focus rings, input edges, the GO / NO-GO approve console and the callsign nameplate.
+- **`.hh-app-bar`:** no bottom rule; in the world, no rivets or bevel, and no ring or glow on the pending `.hh-live-value` (the phosphor well stays).
+- **`.hh-feed-index`:** the panel is `--hh-surface-card` without an outline; `.hh-feed-index-link` loses its frame (hover `--hh-secondary`, In view `--hh-accent` plus the "In view" words, no heavier boundary).
+- **`.hh-chip`:** `--hh-secondary` fill instead of an outline; pressed stays `--hh-accent`.
+- **`.hh-button`** (default variant) and the app bar's **`.hh-connection`:** no outline at rest; the fill (or the tray) carries the shape, hover and pressed keep their edges.
+- **Round:** no `.hh-strip` raised shadow; no rules on `.hh-strip-body`, `.hh-round-head`, `.hh-question`, `.hh-round-note`, `.hh-advisor-row` or the sticky `.hh-answer-bar`; `--hh-space-6` between Questions. `.hh-question[data-current]` drops its outline and shows the word "Current" in `.hh-question-meta` (Hub markup).
+- **`.hh-option`:** `--hh-space-1` between rows instead of the `+ .hh-option` divider.
+- **`.hh-attachment`:** no outline and no head rule; the card plane, head and `--hh-code` body differ by tone.
+
 ## Hub additions (not yet in the master)
 
 - **Side nav toggle.** The design's `.hh-app-shell` has no collapsed state. The Hub hides the nav (`hidden`, from an app-bar `.hh-icon-button` with the `menu` icon, or `[`) and sets `.hh-app-shell[data-nav="hidden"]` to one column from 64rem; `data-nav="shown"` slides the nav back in. Glue in `web/src/app.css`. Master should add a collapsible-nav state to the app shell blueprint.

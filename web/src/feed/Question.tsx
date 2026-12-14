@@ -71,6 +71,7 @@ export function Question(props: QuestionProps) {
             Q{index + 1} of {view.round.questions.length}
           </span>
           <span className="hh-badge">{KIND_BADGE[q.kind]}</span>
+          {current ? <span className="hh-mono-sm hh-caps">Current</span> : null}
           {edited ? (
             <span className="hh-badge" data-tone="warning">
               <Icon name="check" /> Edited

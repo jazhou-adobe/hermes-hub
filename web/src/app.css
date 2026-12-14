@@ -1929,3 +1929,103 @@
 .hh-feed-shelf-title {
   font-weight: var(--hh-type-label-weight);
 }
+
+/* ---------- Simplified surfaces (v3, owner request 2026-12-14) ----------
+   Fewer lines: the strip holder, the recommended and chosen option boundaries, alerts and focus keep their edges; every
+   other section rule, row frame and routine shadow goes, and spacing or a surface token separates content instead.
+   Tokens only. Each rule is a proposed master change, listed in web/preview/GAPS.md under "Simplified surfaces". */
+
+/* App bar: tray fill only, no bottom rule; the world's rivets and bevel go. The pending count keeps its phosphor well
+   without the ring and glow. */
+.hh-app-bar {
+  border-bottom: 0;
+}
+html[data-theme="hermes-flight-director"] .hh-app-bar {
+  background-image: none;
+  box-shadow: none;
+}
+html[data-theme="hermes-flight-director"] .hh-app-bar .hh-live-value[data-live='true'] {
+  box-shadow: none;
+}
+.hh-app-bar .hh-connection {
+  border-color: transparent;
+}
+
+/* Default buttons: the secondary fill is the boundary; hover still draws the edge, pressed keeps its heavy one. */
+.hh-button:not([data-variant], [aria-pressed='true'], :hover) {
+  border-color: transparent;
+}
+
+/* Feed index: one card-tone plane without an outline; entries are unframed rows, In view is the accent fill plus its
+   words. */
+.hh-feed-index.hh-panel {
+  border: 0;
+  background: var(--hh-surface-card);
+  color: var(--hh-surface-card-foreground);
+}
+.hh-feed-index-link,
+.hh-feed-index-link[aria-current='location'] {
+  padding: var(--hh-space-2) var(--hh-space-3);
+  border: 0;
+  background: transparent;
+}
+.hh-feed-index-link:hover {
+  background: var(--hh-secondary);
+  color: var(--hh-secondary-foreground);
+}
+.hh-feed-index-link[aria-current='location'] {
+  background: var(--hh-accent);
+  color: var(--hh-accent-foreground);
+}
+
+/* Chips: fill instead of an outline; pressed keeps the accent fill. */
+.hh-chip {
+  border-color: transparent;
+  background: var(--hh-secondary);
+  color: var(--hh-secondary-foreground);
+}
+.hh-chip[aria-pressed='true'] {
+  border-color: transparent;
+  background: var(--hh-accent);
+  color: var(--hh-accent-foreground);
+}
+
+/* Round: the holder is the only frame. No raised shadow, no rules under the head, between Questions, under the note or
+   Advisor rows, or over the sticky Answer bar. The current Question says "Current" (Question.tsx) instead of an outline. */
+.hh-strip {
+  box-shadow: none;
+}
+.hh-strip-body,
+.hh-answer-bar[data-sticky='true'] {
+  border-top: 0;
+}
+.hh-round-head,
+.hh-question,
+.hh-round-note,
+.hh-advisor-row {
+  border-bottom: 0;
+}
+.hh-question + .hh-question {
+  padding-top: var(--hh-space-6);
+}
+.hh-question[data-current='true'],
+.hh-question[data-current='true']:focus-within {
+  outline: 0;
+}
+
+/* Options: space between rows instead of a divider. The recommended and chosen rows keep their thick boundary; the
+   GO / NO-GO approve pair keeps its own console. */
+.hh-option + .hh-option:not([data-recommended='true'], :has(input:checked), .hh-approve-pair > *) {
+  border-top: var(--hh-border-width-thick) solid transparent;
+}
+.hh-option + .hh-option:not(.hh-approve-pair > *) {
+  margin-top: var(--hh-space-1);
+}
+
+/* Attachments: the card plane on the paper is boundary enough; the head and the code body differ by tone. */
+.hh-attachment {
+  border: 0;
+}
+.hh-attachment-head {
+  border-bottom: 0;
+}
