@@ -33,6 +33,16 @@
   color: var(--hh-muted-foreground);
 }
 
+/* Hub addition: the Feed's layout switch. Wide stacks each Question's answer below its prompt instead of beside it
+   (the design's two columns from 64rem), so long option labels and text answers get the full width. */
+.hh-feed-layout {
+  gap: var(--hh-space-1);
+}
+
+.hh-feed[data-layout='wide'] .hh-question {
+  grid-template-columns: minmax(0, 1fr);
+}
+
 /* Hub addition (web/preview/GAPS.md, "Hub additions"): the side nav hides from the app-bar toggle or `[`. Hidden, the
    page takes the full width; called back, the nav slides in from the start edge. */
 @media (min-width: 64rem) {

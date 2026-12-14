@@ -142,6 +142,34 @@ describe.skipIf(!enabled)("Command Center in Chrome", () => {
     await page.close();
   });
 
+  test("the layout switch stacks each answer below its prompt, and the choice survives a reload", async () => {
+    const id = await ask(textRound("Layout Round"));
+    const page = await openFeed(1440, 900);
+    await page.waitForSelector(`#${id}`);
+    const place = () =>
+      page.$eval(`#${id}-pick`, (q) => {
+        const prompt = q.querySelector(".hh-question-call")!.getBoundingClientRect();
+        const answer = q.querySelector(".hh-question-response")!.getBoundingClientRect();
+        return { beside: answer.left >= prompt.right, below: answer.top >= prompt.bottom, fullWidth: answer.width >= prompt.width };
+      });
+    const pressed = () => page.$$eval(".hh-feed-layout button", (bs) => bs.map((b) => `${b.textContent}:${b.getAttribute("aria-pressed")}`));
+
+    expect(await pressed()).toEqual(["Two columns:true", "Wide:false"]);
+    expect(await place()).toMatchObject({ beside: true, below: false });
+
+    await page.click(".hh-feed-layout button:last-child");
+    expect(await pressed()).toEqual(["Two columns:false", "Wide:true"]);
+    expect(await place()).toEqual({ beside: false, below: true, fullWidth: true });
+
+    await page.reload({ waitUntil: "load" });
+    await page.waitForSelector(`#${id}`);
+    expect(await place()).toEqual({ beside: false, below: true, fullWidth: true });
+
+    await page.click(".hh-feed-layout button:first-child");
+    expect(await place()).toMatchObject({ beside: true, below: false });
+    await page.close();
+  });
+
   test("reduced motion collapses every --hh-motion-* token", async () => {
     const page = await openFeed(1440, 900);
     const read = () =>

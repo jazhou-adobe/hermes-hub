@@ -10,6 +10,20 @@ import { RevisionRound } from "./RevisionRound.tsx";
 import { Shelf } from "./Shelf.tsx";
 import { Standby } from "./Standby.tsx";
 
+/** How each Question lays out: prompt beside its answer (default), or the answer below the prompt. Per browser. */
+type Layout = "columns" | "wide";
+const LAYOUT_KEY = "hermes-hub.feed-layout";
+
+function useLayout(): [Layout, (layout: Layout) => void] {
+  const [layout, setLayout] = useState<Layout>(() => (localStorage.getItem(LAYOUT_KEY) === "wide" ? "wide" : "columns"));
+  const choose = useCallback((next: Layout) => {
+    setLayout(next);
+    if (next === "wide") localStorage.setItem(LAYOUT_KEY, "wide");
+    else localStorage.removeItem(LAYOUT_KEY);
+  }, []);
+  return [layout, choose];
+}
+
 interface Filters {
   callsigns: Set<string>;
   projects: Set<string>;
@@ -174,6 +188,7 @@ export function Feed() {
   const now = useNow();
   const offline = connection === "offline";
   const [filters, setFilters] = useState<Filters>({ callsigns: new Set(), projects: new Set() });
+  const [layout, setLayout] = useLayout();
   const handles = useRef(new Map<string, RoundHandle>());
   const listRef = useRef<HTMLOListElement>(null);
 
@@ -275,6 +290,16 @@ export function Feed() {
         <h1 className="hh-heading-lg" id="feed-h" tabIndex={-1}>
           Feed
         </h1>
+        {loaded && rounds.length > 0 ? (
+          <span className="hh-row hh-feed-layout" role="group" aria-label="Layout">
+            <button type="button" className="hh-chip" aria-pressed={layout === "columns"} onClick={() => setLayout("columns")}>
+              Two columns
+            </button>
+            <button type="button" className="hh-chip" aria-pressed={layout === "wide"} onClick={() => setLayout("wide")}>
+              Wide
+            </button>
+          </span>
+        ) : null}
       </div>
       <ConnectionAlert />
       {!loaded ? (
@@ -289,7 +314,7 @@ export function Feed() {
           <Shelf />
         </>
       ) : (
-        <div className="hh-feed">
+        <div className="hh-feed" data-layout={layout === "wide" ? "wide" : undefined}>
           <aside className="hh-feed-index hh-panel" data-density="compact" aria-labelledby="index-h">
             <div className="hh-feed-index-head">
               <h2 className="hh-heading-md" id="index-h">
