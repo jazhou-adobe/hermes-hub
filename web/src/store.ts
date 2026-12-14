@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 import type { AdvisorConfig } from "../../src/config.ts";
 import type { AgentView, FeedRoundView, HubEvent } from "../../src/hub/engine.ts";
 import { DEFAULT_SETTINGS, type HubSettings } from "../../src/settings.ts";
-import { agentRoster, feedRounds, fetchConfig, fetchSettings } from "./api.ts";
+import { agentRoster, eventsTicket, feedRounds, fetchConfig, fetchSettings } from "./api.ts";
 import { describeValue, plural } from "./format.ts";
 import { browserNotify, playTone, sendPermission } from "./notify.ts";
 import { navigate } from "./router.ts";
@@ -198,6 +198,8 @@ function place(rounds: FeedRoundView[], view: FeedRoundView): FeedRoundView[] {
 // ── The Human-scoped SSE stream ────────────────────────────────────────────────────────────
 
 let source: EventSource | null = null;
+/** This tab's presence ticket (security spec rule 5), reused across reconnects while the Hub knows it. */
+let ticket: string | null = null;
 let attempts = 0;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let countdownTimer: ReturnType<typeof setInterval> | undefined;
@@ -257,7 +259,24 @@ function open(): void {
   clearTimeout(retryTimer);
   clearInterval(countdownTimer);
   source?.close();
-  const events = new EventSource("/cc/events");
+  source = null;
+  const attempt = ++openAttempt;
+  eventsTicket(ticket).then(
+    (t) => {
+      if (attempt !== openAttempt) return; // a newer open() or pagehide took over
+      ticket = t;
+      listen(new EventSource(`/cc/events?t=${encodeURIComponent(t)}`));
+    },
+    () => {
+      if (attempt === openAttempt) scheduleRetry();
+    },
+  );
+}
+
+/** Bumped by every open() and pagehide, so a ticket that arrives late opens nothing. */
+let openAttempt = 0;
+
+function listen(events: EventSource): void {
   source = events;
   const on = (type: string, handler: (data: unknown) => void) =>
     events.addEventListener(type, (e) => {
@@ -359,6 +378,7 @@ export function connect(): void {
   window.addEventListener("pagehide", () => {
     clearTimeout(retryTimer);
     clearInterval(countdownTimer);
+    openAttempt += 1;
     source?.close();
     source = null;
   });

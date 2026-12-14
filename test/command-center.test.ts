@@ -203,6 +203,65 @@ describe("macOS fallback notifications (hub-operations spec)", () => {
     expect(posted).toEqual([{ title: "Lock in 15 s", subtitle: "CLAUDE·api", message: "Q1 “Which?” · policy applies recommended" }]);
   });
 
+  /** Opens `/cc/events` (with `query`) and resolves once the stream's hello arrived; the caller aborts it. */
+  async function stream(url: string, query: string): Promise<AbortController> {
+    const abort = new AbortController();
+    const res = await fetch(`${url}/cc/events${query}`, { signal: abort.signal });
+    expect(res.status).toBe(200);
+    const reader = res.body!.getReader();
+    const { value } = await reader.read();
+    expect(new TextDecoder().decode(value)).toContain("event: hello");
+    return abort;
+  }
+
+  test("only a /cc/events stream with a POSTed ticket counts as an open tab (security spec rule 5)", async () => {
+    let notifier!: Notifier;
+    const { url } = await up((engine) => {
+      notifier = new Notifier(engine, () => {});
+      return notifier;
+    });
+    // A no-cors GET (no ticket, or a forged one) still streams but counts no presence.
+    const bare = await stream(url, "");
+    const forged = await stream(url, "?t=hht_forged");
+    expect(notifier.fallbackActive()).toBe(true);
+
+    // Await the server's own close of the counted stream instead of guessing a delay.
+    const counted = notifier.clientOpened.bind(notifier);
+    const { promise: tabClosed, resolve: onTabClosed } = Promise.withResolvers<void>();
+    notifier.clientOpened = () => {
+      const close = counted();
+      return () => {
+        close();
+        onTabClosed();
+      };
+    };
+    const { ticket } = await (await fetch(`${url}/cc/events/ticket`, { method: "POST", ...json({ ticket: null }) })).json();
+    expect(ticket).toMatch(/^hht_[0-9a-f]{32}$/);
+    const tab = await stream(url, `?t=${ticket}`);
+    expect(notifier.fallbackActive()).toBe(false);
+
+    // A reconnect reuses the tab's ticket; an unknown one gets a fresh ticket.
+    const again = await (await fetch(`${url}/cc/events/ticket`, { method: "POST", ...json({ ticket }) })).json();
+    expect(again.ticket).toBe(ticket);
+    const other = await (await fetch(`${url}/cc/events/ticket`, { method: "POST", ...json({ ticket: "hht_forged" }) })).json();
+    expect(other.ticket).not.toBe("hht_forged");
+
+    tab.abort();
+    await tabClosed;
+    expect(notifier.fallbackActive()).toBe(true);
+    bare.abort();
+    forged.abort();
+  });
+
+  test("the ticket is a guarded JSON POST: no GET, no form body, no other origin", async () => {
+    const { url } = await up();
+    expect((await fetch(`${url}/cc/events/ticket`)).status).toBe(404);
+    const form = await fetch(`${url}/cc/events/ticket`, { method: "POST", headers: { "Content-Type": "text/plain" }, body: "{}" });
+    expect(form.status).toBe(403);
+    const cross = await fetch(`${url}/cc/events/ticket`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://evil.example" }, body: "{}" });
+    expect(cross.status).toBe(403);
+  });
+
   test("the AppleScript quotes its strings", () => {
     expect(osascriptFor({ title: "New Round", subtitle: "CLAUDE·api", message: 'Say "hi" \\ bye' })).toBe(
       'display notification "Say \\"hi\\" \\\\ bye" with title "Hermes Hub · New Round" subtitle "CLAUDE·api"',

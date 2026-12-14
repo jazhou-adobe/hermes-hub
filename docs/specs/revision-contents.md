@@ -202,7 +202,7 @@ The proxy disables the dev servers' own DNS-rebinding and cross-site-websocket d
 
 ## Changes to other specs
 
-- **[Security](security.md):** `frame-src 'self' http://<host>:*`; the `/r/*` sandbox header, `Access-Control-Allow-Origin: *` and iframe attributes; the `/r/*` GET/HEAD guard exemption and path-token auth; refusing `Sec-Fetch-Site: same-site`; side-effect-free `/cc/*` GETs with `/cc/events` presence behind a POSTed ticket; the Preview proxy's guard; the known limit that the Hub reads Agent-named paths as the Human's user.
+- **[Security](security.md):** `frame-src 'self' http://<host>:*`; the `/r/*` sandbox header, `Access-Control-Allow-Origin: *` and iframe attributes; the `/r/*` GET/HEAD guard exemption and path-token auth; side-effect-free `/cc/*` GETs with `/cc/events` presence behind a POSTed ticket; the Preview proxy's guard; the known limit that the Hub reads Agent-named paths as the Human's user.
 - **[Operations](hub-operations.md):** `contents/` in the data folder; backups become folders with hard links; `[retention] contents_days`; `[limits] revision_file_bytes`, `revision_bytes`, `revision_files`; Settings → Storage.
 - **[Answered log](answered-log.md):** pruned Contents are an exception to "kept forever"; the Round's feedback stays.
 - **[Transports](transports.md):** `source_unreachable`, `unsupported_source` and `too_large` with `path`; the `root_relative_urls` warning.

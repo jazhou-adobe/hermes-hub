@@ -53,6 +53,14 @@ export const fetchConfig = (): Promise<ConfigView> => getJson("/cc/config");
 export const reportPermission = (permission: "granted" | "denied" | "default"): Promise<void> =>
   post("/cc/notifications/permission", { permission });
 
+/** This tab's `/cc/events` presence ticket: the one it holds while the Hub still knows it, else a new one. */
+export async function eventsTicket(held: string | null): Promise<string> {
+  const res = await fetch("/cc/events/ticket", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ticket: held }) });
+  if (!res.ok) throw new Error(await problemDetail(res));
+  const body: { ticket: string } = await res.json();
+  return body.ticket;
+}
+
 export async function feedRounds(): Promise<FeedRoundView[]> {
   const res = await fetch("/cc/rounds");
   if (!res.ok) throw new Error(await problemDetail(res));

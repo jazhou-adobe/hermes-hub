@@ -221,6 +221,9 @@ export async function startServer(
     };
   }
 
+  /** Per-tab presence tickets (security spec rule 5); they live until the Hub restarts. */
+  const tickets = new Set<string>();
+
   const mcp = hubMcpHandler(engine, mcpTimers);
   /** `/mcp` behind the browser guard (security spec). A tool call may block for 50 s, past Bun's idle timeout. */
   const mcpRoute = handle((req, server) => {
@@ -532,11 +535,23 @@ export async function startServer(
           });
         }),
       },
+      "/cc/events/ticket": {
+        // A tab sends the ticket it holds; a known one comes back so reconnects reuse it, else a fresh one.
+        POST: handle(async (req) => {
+          const { ticket } = ((await req.json().catch(() => null)) ?? {}) as { ticket?: unknown };
+          if (typeof ticket === "string" && tickets.has(ticket)) return Response.json({ ticket });
+          const fresh = `hht_${crypto.randomUUID().replaceAll("-", "")}`;
+          tickets.add(fresh);
+          return Response.json({ ticket: fresh });
+        }),
+      },
       "/cc/events": {
+        // Only a stream with a valid ticket counts as an open tab; any other still gets the events.
         GET: handle((req, server) =>
           sse(req, server, (send) => {
             send("hello", { server_time: new Date().toISOString() });
-            const closed = notifier?.clientOpened();
+            const ticket = new URL(req.url).searchParams.get("t");
+            const closed = ticket !== null && tickets.has(ticket) ? notifier?.clientOpened() : undefined;
             const unsubscribe = engine.subscribe((e: HubEvent) => send(e.type, e));
             return () => {
               closed?.();
