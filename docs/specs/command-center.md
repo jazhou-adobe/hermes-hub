@@ -19,7 +19,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 | **Round detail** `/rounds/<id>` | One Round at its own URL, opened from a notification, the log or a terminal link. |
 | **Design Reviews** `/reviews` | Every Design Review (status, latest Revision, N of M approved, open Comments, Drafts); a row opens the viewer at `/reviews/<dr_id>` ([viewer spec](design-review-viewer.md)). |
 | **Answered log** | Ended Rounds: Outcome, who set each value, `suggested_by`, Delivered or "Not picked up", "Replaced by". |
-| **Agents** | The session roster (callsign, Live/Idle/Gone, pending count, Detection, resume handle, Forget), plus a **Lanes** view: one lane per Agent session with its Pending Rounds. |
+| **Agents** | The session roster (callsign, Live/Idle/Gone, pending count, Detection, resume handle, Forget), a **Forget N Gone** button in the page head when any session is Gone (one confirm dialog forgets every Gone session, each as a single Forget), plus a **Lanes** view: one lane per Agent session with its Pending Rounds. |
 | **Settings** | **Live:** notifications, quiet hours, sound, appearance, single-key shortcuts. **Read-only, from `config.toml`:** port, limits, Advisors, Auto-ask rules ([operations](hub-operations.md)). Storage size. There is no sign-in, no tokens and no exposure (security spec). |
 
 ## Triage: the Feed

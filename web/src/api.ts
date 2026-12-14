@@ -135,26 +135,54 @@ export async function askAdvisor(id: string, input: { advisor: string; brief?: s
   return res.json();
 }
 
-function logQuery(filter: LogFilter): string {
+function logQuery(filter: LogFilter): URLSearchParams {
   const p = new URLSearchParams();
   if (filter.outcome !== undefined) p.set("outcome", filter.outcome);
+  if (filter.type !== undefined) p.set("type", filter.type);
+  if (filter.delivery !== undefined) p.set("delivery", filter.delivery);
+  if (filter.set_by !== undefined) p.set("set_by", filter.set_by);
   if (filter.session_id !== undefined) p.set("session_id", filter.session_id);
   if (filter.callsign !== undefined) p.set("callsign", filter.callsign);
   if (filter.project !== undefined) p.set("project", filter.project);
   if (filter.from !== undefined) p.set("from", filter.from);
   if (filter.to !== undefined) p.set("to", filter.to);
   if (filter.q !== undefined) p.set("q", filter.q);
-  const qs = p.toString();
-  return qs ? `?${qs}` : "";
+  if (filter.limit !== undefined) p.set("limit", String(filter.limit));
+  if (filter.offset !== undefined) p.set("offset", String(filter.offset));
+  return p;
 }
 
 export interface LogResponse {
+  /** One page of the filtered log. */
   entries: LogEntry[];
+  /** Every entry the filter matches, all pages together. */
+  total: number;
   db_size_bytes: number;
 }
 
+const withQuery = (path: string, p: URLSearchParams): string => {
+  const qs = p.toString();
+  return qs ? `${path}?${qs}` : path;
+};
+
 export async function fetchLog(filter: LogFilter): Promise<LogResponse> {
-  const res = await fetch(`/cc/log${logQuery(filter)}`);
+  const res = await fetch(withQuery("/cc/log", logQuery(filter)));
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
+
+/** The log's chip options: every callsign and project with an ended Round. */
+export async function fetchLogFacets(): Promise<{ callsigns: string[]; projects: string[] }> {
+  const res = await fetch("/cc/log/facets");
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
+
+/** Matching entries per local day (`YYYY-MM-DD`) in the browser's time zone, for the calendar. */
+export async function fetchLogDays(filter: LogFilter): Promise<Record<string, number>> {
+  const p = logQuery(filter);
+  p.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const res = await fetch(withQuery("/cc/log/days", p));
   if (!res.ok) throw new Error(await problemDetail(res));
   return res.json();
 }
@@ -162,4 +190,4 @@ export async function fetchLog(filter: LogFilter): Promise<LogResponse> {
 export const cancelAdvisor = (id: string): Promise<void> => post(`/cc/rounds/${encodeURIComponent(id)}/advisor/cancel`, undefined);
 
 /** `/cc/log/export`'s URL for the current filter; a plain navigation triggers the download. */
-export const logExportUrl = (filter: LogFilter): string => `/cc/log/export${logQuery(filter)}`;
+export const logExportUrl = (filter: LogFilter): string => withQuery("/cc/log/export", logQuery(filter));

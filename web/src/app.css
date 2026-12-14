@@ -33,6 +33,19 @@
   color: var(--hh-muted-foreground);
 }
 
+/* Gap (web/preview/GAPS.md): `.hh-option input` draws every input in an option as a choice mark (icon-sized box, no
+   appearance), so the Other answer's text field shrank to a 32 px square. It gets the `.hh-input` look back, at the
+   option's full width. */
+.hh-option .hh-option-other {
+  display: block;
+  justify-self: stretch;
+  width: 100%;
+  height: auto;
+  border: var(--hh-border-width-thin) solid var(--hh-border);
+  background: var(--hh-input);
+  cursor: text;
+}
+
 /* Hub addition: the Feed's layout switch. Wide stacks each Question's answer below its prompt instead of beside it
    (the design's two columns from 64rem), so long option labels and text answers get the full width. */
 .hh-feed-layout {
@@ -1928,6 +1941,63 @@
 
 .hh-feed-shelf-title {
   font-weight: var(--hh-type-label-weight);
+}
+
+/* Hub addition (web/preview/GAPS.md, "Hub additions"): the answered log's Calendar view (web/src/log/Log.tsx). The design
+   has no calendar. A month table, Monday first; cells are separated by spacing and surface tone, never outlines: a day
+   with Rounds is a `--hh-surface-card` button, the day the List shows takes the accent fill (with the word "Selected"),
+   an empty day is bare text. */
+.hh-log-calendar {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: var(--hh-space-1);
+}
+
+.hh-log-calendar th {
+  padding: 0 var(--hh-space-2);
+  color: var(--hh-muted-foreground);
+  font-family: var(--hh-type-label-family);
+  font-size: var(--hh-type-label-size);
+  font-weight: var(--hh-type-label-weight);
+  text-align: start;
+}
+
+.hh-log-calendar td {
+  padding: 0;
+  vertical-align: top;
+}
+
+.hh-log-calendar-day {
+  box-sizing: border-box;
+  display: grid;
+  align-content: start;
+  gap: var(--hh-space-1);
+  width: 100%;
+  min-height: var(--hh-space-12);
+  padding: var(--hh-space-2);
+  border: 0;
+  border-radius: var(--hh-radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+
+button.hh-log-calendar-day {
+  background: var(--hh-surface-card);
+  color: var(--hh-surface-card-foreground);
+  cursor: pointer;
+}
+
+button.hh-log-calendar-day:hover {
+  background: var(--hh-secondary);
+  color: var(--hh-secondary-foreground);
+}
+
+button.hh-log-calendar-day[data-selected='true'] {
+  background: var(--hh-accent);
+  color: var(--hh-accent-foreground);
 }
 
 /* ---------- Simplified surfaces (v3, owner request 2026-12-14) ----------

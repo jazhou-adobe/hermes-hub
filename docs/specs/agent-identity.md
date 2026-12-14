@@ -83,7 +83,7 @@ The callsign is **`KIND·label`**, where KIND is `CLAUDE`, `CODEX`, `CURSOR`, `C
 ## Grouping in the Command Center
 
 - **The triage bay** stays in arrival order, with filter chips by callsign and by project (git root).
-- **The Agent roster** lists sessions. **Forget** hides a session until it next calls `POST /v1/sessions`.
+- **The Agent roster** lists sessions. **Forget** hides a session until it next calls `POST /v1/sessions`. **Forget N Gone** does the same for every Gone session at once.
 
 ## Auto-ask rule key (delegation)
 

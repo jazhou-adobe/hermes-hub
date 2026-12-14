@@ -170,6 +170,45 @@ describe.skipIf(!enabled)("Command Center in Chrome", () => {
     await page.close();
   });
 
+  test("choosing Other, by click or by its number key, opens a full-width field that takes the typing", async () => {
+    for (const view of engine!.feed()) if (view.status === "pending") engine!.dismiss(view.id, {});
+    const id = await ask({
+      title: "Other Round",
+      questions: [
+        { id: "m", kind: "multi", prompt: "What was wrong?", allow_other: true, options: [{ id: "a", label: "A", detail: "Some detail" }, { id: "b", label: "B" }] },
+      ],
+    });
+    const page = await openFeed(1440, 900);
+    await page.waitForSelector(`#${id}`);
+    const field = (q: string) => `#${id}-${q} input[type="text"]`;
+    const state = (q: string) =>
+      page.$eval(`#${id}-${q}`, (el) => {
+        const input = el.querySelector<HTMLInputElement>('input[type="text"]')!;
+        const option = input.closest(".hh-option-text")!.getBoundingClientRect();
+        return { focused: document.activeElement === input, fills: input.getBoundingClientRect().width >= option.width - 1, value: input.value };
+      });
+
+    // Multi: a click on Other; the next keys are the answer, not the Feed's single-key shortcuts.
+    await page.click(`#${id}-m input[value="__other"]`);
+    await page.waitForSelector(field("m"));
+    await page.keyboard.type("a 1 note");
+    expect(await state("m")).toEqual({ focused: true, fills: true, value: "a 1 note" });
+    expect(await page.$eval(`#${id}-m input[value="a"]`, (el) => (el as HTMLInputElement).checked)).toBe(false);
+
+    // Single, alone in the Feed: its number key (3) chooses Other.
+    engine!.dismiss(id, {});
+    await page.waitForFunction((r) => !document.getElementById(r), {}, id);
+    const single = await ask({ title: "Other by key", questions: [{ id: "s", kind: "single", prompt: "Pick one", allow_other: true, options: [{ id: "a", label: "A" }, { id: "b", label: "B" }] }] });
+    await page.waitForSelector(`#${single}`);
+    await page.click("#feed-h");
+    await page.keyboard.press("3");
+    await page.waitForSelector(`#${single}-s input[type="text"]`);
+    await page.waitForFunction((r) => document.activeElement?.matches(`#${r}-s input[type="text"]`), {}, single);
+    await page.keyboard.type("something else");
+    expect(await page.$eval(`#${single}-s input[type="text"]`, (el) => (el as HTMLInputElement).value)).toBe("something else");
+    await page.close();
+  });
+
   test("reduced motion collapses every --hh-motion-* token", async () => {
     const page = await openFeed(1440, 900);
     const read = () =>

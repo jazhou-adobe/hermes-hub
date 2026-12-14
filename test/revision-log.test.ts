@@ -120,6 +120,18 @@ describe("R8 · Revisions in the log, search, export and notifications", () => {
     expect(exported[0]!.round).toMatchObject({ schema: "hermes.round/v2", carry: [{ comment: "c1" }] });
     for (const e of exported) expect(validateRevisionAnswer(e.answer)).toEqual([]);
     expect(exported[1]!.meta).toMatchObject({ design_review_id: sub.design_review_id, revision: 1 });
+
+    // Filters: Type tells Revisions from Rounds; a sent Revision's feedback is the Human's, a dismissed one has none.
+    const round = await (
+      await fetch(`${url}/v1/rounds`, json("POST", { schema: "hermes.round/v1", title: "Plain", questions: [{ id: "q1", kind: "text", prompt: "?" }] }, token))
+    ).json();
+    expect((await fetch(`${url}/cc/rounds/${round.round_id}/send`, json("POST", { questions: { q1: { value: { text: "ok" } } } }))).status).toBe(200);
+    expect(engine.log({ type: "revision" }).map((e) => e.meta.revision)).toEqual([2, 1]);
+    expect(engine.log({ type: "round" }).map((e) => e.meta.round_id)).toEqual([round.round_id]);
+    expect(engine.log({ set_by: "human" }).map((e) => e.meta.round_id).sort()).toEqual([round.round_id, sub.round_id].sort());
+    expect(engine.log({ type: "revision", set_by: "human" }).map((e) => e.meta.revision)).toEqual([1]);
+    expect(engine.log({ type: "revision", set_by: "policy" })).toEqual([]);
+    expect(engine.logTotal({ type: "revision", outcome: "dismissed" })).toBe(1);
   });
 
   test("notification matrix: a Revision notifies like a new Round; Drafts and Lock never do", async () => {

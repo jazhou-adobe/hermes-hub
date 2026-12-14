@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type { FeedRoundView } from "../../../src/hub/engine.ts";
 import type { Question as QuestionDoc, QuestionValue } from "../../../src/schema/types.ts";
 import { appliesRecommended, describeValue, hhmm, KIND_BADGE, ownPolicy } from "../format.ts";
@@ -188,6 +189,14 @@ function ChoiceResponse(props: QuestionProps) {
   const other = typeof v.other === "string" ? v.other : null;
   const multi = q.kind === "multi";
   const recommended = new Set(recommendedIds(q));
+  // Choosing Other moves focus into its field, so the next keys are its text, not Feed shortcuts.
+  const otherField = useRef<HTMLInputElement>(null);
+  const focusOther = useRef(false);
+  useEffect(() => {
+    if (other === null || !focusOther.current) return;
+    focusOther.current = false;
+    otherField.current?.focus();
+  }, [other]);
 
   function toggle(optionId: string) {
     if (!onChange) return;
@@ -240,22 +249,24 @@ function ChoiceResponse(props: QuestionProps) {
             name={`${id}-choice`}
             value="__other"
             checked={other !== null}
-            onChange={() =>
+            onChange={() => {
+              focusOther.current = other === null;
               onChange?.(
                 multi
                   ? other !== null
                     ? { selected: [...selected] }
                     : { selected: [...selected], other: "" }
                   : { other: other ?? "" },
-              )
-            }
+              );
+            }}
           />
           <span className="hh-option-text">
             <span className="hh-option-label">Other</span>
             {other !== null ? (
               <input
+                ref={otherField}
                 type="text"
-                className="hh-input"
+                className="hh-input hh-option-other"
                 aria-label={`Other answer for: ${q.prompt}`}
                 value={other}
                 readOnly={readOnly}

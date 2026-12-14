@@ -342,9 +342,20 @@ export type HubEvent =
   /** A dev server's HMR generation moved (revision-contents spec §7); `upstream` is its origin. */
   | { type: "preview.hmr"; upstream: string; generation: number };
 
+/** A log entry's kind: a plain Round or a Design Review Revision (answered-log spec: Filters). */
+export type LogType = "round" | "revision";
+/** Whether the Agent picked the Answer up. */
+export type LogDelivery = "delivered" | "not_picked_up";
+/** Who set a value: You, Policy, or an Advisor's Suggestion (the setter words the log shows). */
+export type LogSetter = "human" | "policy" | "advisor";
+
 /** Filters for the answered log; present fields combine with AND (answered-log spec). */
 export interface LogFilter {
   outcome?: Outcome;
+  type?: LogType;
+  delivery?: LogDelivery;
+  /** At least one value was set by this setter; a Revision with feedback counts as `human`. */
+  set_by?: LogSetter;
   session_id?: string;
   callsign?: string;
   project?: string;
@@ -354,7 +365,10 @@ export interface LogFilter {
   to?: string;
   /** Free-text query over `log_fts`. */
   q?: string;
+  /** Page size; omitted = every matching entry. */
   limit?: number;
+  /** Matching entries skipped before the page. */
+  offset?: number;
 }
 
 export interface LogMeta {
@@ -1804,13 +1818,26 @@ export class Engine {
 
   // ── Answered log (Command Center) ────────────────────────────────────────
 
-  /** The answered log: every ended Round, newest first, with the filters combined by AND. */
-  log(filter: LogFilter = {}): LogEntry[] {
+  /** The FROM and WHERE every log query shares: ended Rounds with the filters combined by AND (pagination aside). */
+  private logSql(filter: LogFilter): { from: string; where: string; params: string[] } {
     const clauses: string[] = ["r.status <> 'pending'"];
     const params: string[] = [];
     if (filter.outcome !== undefined) {
       clauses.push("r.status = ?");
       params.push(filter.outcome);
+    }
+    if (filter.type !== undefined) clauses.push(filter.type === "revision" ? "v.design_review_id IS NOT NULL" : "v.design_review_id IS NULL");
+    if (filter.delivery !== undefined) clauses.push(filter.delivery === "delivered" ? "r.delivered_at IS NOT NULL" : "r.delivered_at IS NULL");
+    if (filter.set_by !== undefined) clauses.push(SETTER_SQL[filter.set_by]);
+    if (filter.callsign !== undefined) {
+      // A callsign is derived from the session row, so the matching sessions are found here and narrowed in SQL.
+      const ids = this.db
+        .query<Pick<SessionRow, "id" | "kind" | "label" | "cwd" | "session_key">, []>("SELECT id, kind, label, cwd, session_key FROM sessions")
+        .all()
+        .filter((s) => callsign(s) === filter.callsign)
+        .map((s) => s.id);
+      clauses.push(`r.session_id IN (${ids.map(() => "?").join(", ")})`);
+      params.push(...ids);
     }
     if (filter.session_id !== undefined) {
       clauses.push("r.session_id = ?");
@@ -1828,37 +1855,87 @@ export class Engine {
       clauses.push("r.decided_at <= ?");
       params.push(filter.to);
     }
-
-    type LogRow = LogRowBase & { snippet: string | null };
-    let rows: LogRow[];
+    let from = "rounds r JOIN sessions s ON s.id = r.session_id LEFT JOIN revisions v ON v.round_id = r.id";
     if (filter.q !== undefined) {
+      from += " JOIN log_fts ON log_fts.round_id = r.id";
       clauses.push("log_fts MATCH ?");
       params.push(filter.q);
-      rows = this.db
-        .query<LogRow, string[]>(
-          `SELECT r.*, s.kind, s.session_key, s.label, s.cwd, s.git, v.design_review_id AS rev_dr, v.n AS rev_n, v.document AS rev_doc,
-                  snippet(log_fts, 1, '<mark>', '</mark>', '…', 16) AS snippet
-           FROM rounds r JOIN sessions s ON s.id = r.session_id LEFT JOIN revisions v ON v.round_id = r.id JOIN log_fts ON log_fts.round_id = r.id
-           WHERE ${clauses.join(" AND ")} ORDER BY bm25(log_fts)`,
-        )
-        .all(...params);
-    } else {
-      rows = this.db
-        .query<LogRow, string[]>(
-          `SELECT r.*, s.kind, s.session_key, s.label, s.cwd, s.git, v.design_review_id AS rev_dr, v.n AS rev_n, v.document AS rev_doc, NULL AS snippet
-           FROM rounds r JOIN sessions s ON s.id = r.session_id LEFT JOIN revisions v ON v.round_id = r.id
-           WHERE ${clauses.join(" AND ")} ORDER BY r.decided_at DESC, r.rowid DESC`,
-        )
-        .all(...params);
     }
-    let entries = rows.map((r) => this.toLogEntry(r));
-    if (filter.callsign !== undefined) entries = entries.filter((e) => e.meta.callsign === filter.callsign);
-    return filter.limit !== undefined ? entries.slice(0, filter.limit) : entries;
+    return { from, where: clauses.join(" AND "), params };
   }
 
-  /** The filtered log as `{round, answer, meta}` documents, for Export JSON. */
+  /**
+   * The answered log: ended Rounds with the filters combined by AND, newest first (a search ranks by
+   * relevance), one page of `limit` entries after `offset` when given.
+   */
+  log(filter: LogFilter = {}): LogEntry[] {
+    const { from, where, params } = this.logSql(filter);
+    const search = filter.q !== undefined;
+    type LogRow = LogRowBase & { snippet: string | null };
+    const rows = this.db
+      .query<LogRow, (string | number)[]>(
+        `SELECT r.*, s.kind, s.session_key, s.label, s.cwd, s.git, v.design_review_id AS rev_dr, v.n AS rev_n, v.document AS rev_doc,
+                ${search ? "snippet(log_fts, 1, '<mark>', '</mark>', '…', 16)" : "NULL"} AS snippet
+         FROM ${from} WHERE ${where}
+         ORDER BY ${search ? "bm25(log_fts), " : ""}r.decided_at DESC, r.rowid DESC
+         LIMIT ? OFFSET ?`,
+      )
+      .all(...params, filter.limit ?? -1, filter.offset ?? 0);
+    return rows.map((r) => this.toLogEntry(r));
+  }
+
+  /** How many entries match the filter, all pages together. */
+  logTotal(filter: LogFilter = {}): number {
+    const { from, where, params } = this.logSql(filter);
+    return this.db.query<{ n: number }, string[]>(`SELECT count(*) AS n FROM ${from} WHERE ${where}`).get(...params)!.n;
+  }
+
+  /**
+   * Matching entries per local day (`YYYY-MM-DD` in the IANA `timeZone`), for the log's calendar.
+   * Days are cut by the zone's own rules, so they match the List's day groups across a DST change.
+   */
+  logDays(filter: LogFilter = {}, timeZone = "UTC"): Record<string, number> {
+    const { from, where, params } = this.logSql(filter);
+    const rows = this.db.query<{ decided_at: string }, string[]>(`SELECT r.decided_at FROM ${from} WHERE ${where}`).all(...params);
+    const fmt = new Intl.DateTimeFormat("en-US", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" });
+    const days: Record<string, number> = {};
+    for (const { decided_at } of rows) {
+      let y = "";
+      let m = "";
+      let d = "";
+      for (const part of fmt.formatToParts(new Date(decided_at))) {
+        if (part.type === "year") y = part.value;
+        else if (part.type === "month") m = part.value;
+        else if (part.type === "day") d = part.value;
+      }
+      const day = `${y}-${m}-${d}`;
+      days[day] = (days[day] ?? 0) + 1;
+    }
+    return days;
+  }
+
+  /** The log's chip options: every callsign and project with at least one ended Round. */
+  logFacets(): { callsigns: string[]; projects: string[] } {
+    const sessions = this.db
+      .query<Pick<SessionRow, "kind" | "label" | "cwd" | "session_key"> & { git: string | null }, []>(
+        `SELECT s.kind, s.label, s.cwd, s.session_key, s.git FROM sessions s
+         WHERE EXISTS (SELECT 1 FROM rounds r WHERE r.session_id = s.id AND r.status <> 'pending')`,
+      )
+      .all();
+    const callsigns = new Set<string>();
+    const projects = new Set<string>();
+    for (const s of sessions) {
+      callsigns.add(callsign(s));
+      const p = project(s);
+      if (p !== null) projects.add(p);
+    }
+    return { callsigns: [...callsigns].sort(), projects: [...projects].sort() };
+  }
+
+  /** The whole filtered log (pagination ignored) as `{round, answer, meta}` documents, for Export JSON. */
   exportLog(filter: LogFilter = {}): { round: Round | RevisionDoc; answer: AnyAnswer; meta: LogMeta }[] {
-    return this.log(filter).map(({ round, answer, meta, revision_doc }) => ({ round: revision_doc ?? round, answer, meta }));
+    const { limit: _limit, offset: _offset, ...whole } = filter;
+    return this.log(whole).map(({ round, answer, meta, revision_doc }) => ({ round: revision_doc ?? round, answer, meta }));
   }
 
   /** The database file's size on disk, for Settings → Storage. 0 for an in-memory database. */
@@ -2244,6 +2321,20 @@ export class Engine {
     };
   }
 }
+
+/**
+ * `set_by` filters: at least one Question value with that setter, the same reading as the log's setter
+ * words (`formatSetter`: Policy for `policy`, "Suggested by X" for a human value with `suggested_by`,
+ * else You). A Revision has no Policy or Advisor; its feedback (`design`) is the Human's, so a Revision
+ * with feedback counts as `human`.
+ */
+const SETTER_SQL: Record<LogSetter, string> = {
+  human: `(json_extract(r.answer, '$.design') IS NOT NULL OR EXISTS (SELECT 1 FROM json_each(r.answer, '$.questions') qa
+           WHERE json_extract(qa.value, '$.set_by') = 'human' AND json_extract(qa.value, '$.suggested_by') IS NULL))`,
+  advisor: `EXISTS (SELECT 1 FROM json_each(r.answer, '$.questions') qa
+            WHERE json_extract(qa.value, '$.set_by') = 'human' AND json_extract(qa.value, '$.suggested_by') IS NOT NULL)`,
+  policy: `EXISTS (SELECT 1 FROM json_each(r.answer, '$.questions') qa WHERE json_extract(qa.value, '$.set_by') = 'policy')`,
+};
 
 /** A log query's row: the Round, its session, and its Revision when it is one. */
 type LogRowBase = RoundRow & {

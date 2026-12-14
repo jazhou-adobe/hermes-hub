@@ -339,22 +339,31 @@ function Lanes({ agents, rounds }: { agents: AgentView[]; rounds: FeedRoundView[
   );
 }
 
-/** Roster and Lanes (agent-identity and command-center specs), with the Forget alert dialog. */
+/** "CLAUDE·a", "CLAUDE·a and CODEX·b", "CLAUDE·a, CODEX·b and 2 more". */
+function callsignList(agents: AgentView[]): string {
+  const names = agents.map((a) => a.callsign);
+  if (names.length <= 2) return names.join(" and ");
+  return names.length === 3 ? `${names[0]}, ${names[1]} and ${names[2]}` : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+}
+
+/** Roster and Lanes (agent-identity and command-center specs), with the Forget alert dialog (one Agent, or every Gone one). */
 export function Agents() {
   const agents = useStore((s) => s.agents);
   const rounds = useStore((s) => s.rounds);
   const [tab, setTab] = useState<"roster" | "lanes">("roster");
-  const [forgetting, setForgetting] = useState<AgentView | null>(null);
-  const [forgotten, setForgotten] = useState<{ callsign: string; at: string; rounds: string[] } | null>(null);
+  const [forgetting, setForgetting] = useState<AgentView[] | null>(null);
+  const [forgotten, setForgotten] = useState<{ agents: AgentView[]; at: string; rounds: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const tabs = useRef<Record<"roster" | "lanes", HTMLButtonElement | null>>({ roster: null, lanes: null });
 
-  function askForget(agent: AgentView) {
+  const gone = agents.filter((a) => a.liveness === "gone");
+
+  function askForget(list: AgentView[]) {
     opener.current = document.activeElement as HTMLElement;
-    setForgetting(agent);
+    setForgetting(list);
     dialog.current?.showModal();
     keep.current?.focus(); // focus starts on the safe action
   }
@@ -366,18 +375,23 @@ export function Agents() {
   }
 
   function confirm() {
-    const agent = forgetting;
-    if (!agent) return;
-    const pendingIds = rounds.filter((r) => r.session.id === agent.id && r.status === "pending").map((r) => r.id);
+    const list = forgetting;
+    if (!list) return;
     dialog.current?.close();
     setForgetting(null);
-    forgetAgent(agent.id)
-      .then(() => {
-        setForgotten({ callsign: agent.callsign, at: new Date().toISOString(), rounds: pendingIds });
-        announce(`${agent.callsign} forgotten`);
+    setError(null);
+    Promise.allSettled(list.map((a) => forgetAgent(a.id))).then((results) => {
+      const done = list.filter((_, i) => results[i]!.status === "fulfilled");
+      const failed = results.flatMap((r, i) => (r.status === "rejected" ? [`${list[i]!.callsign}: ${r.reason instanceof Error ? r.reason.message : String(r.reason)}`] : []));
+      if (done.length) {
+        const ids = new Set(done.map((a) => a.id));
+        const pendingIds = rounds.filter((r) => ids.has(r.session.id) && r.status === "pending").map((r) => r.id);
+        setForgotten({ agents: done, at: new Date().toISOString(), rounds: pendingIds });
+        announce(`${callsignList(done)} forgotten`);
         document.getElementById("agents-h")?.focus();
-      })
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+      }
+      if (failed.length) setError(failed.join("; "));
+    });
   }
 
   function onTabKey(e: KeyboardEvent) {
@@ -388,13 +402,21 @@ export function Agents() {
     tabs.current[next]?.focus();
   }
 
-  const pendingOf = forgetting ? rounds.filter((r) => r.session.id === forgetting.id && r.status === "pending").length : 0;
+  const forgettingIds = new Set(forgetting?.map((a) => a.id));
+  const pendingOf = rounds.filter((r) => forgettingIds.has(r.session.id) && r.status === "pending").length;
+  const bulk = (forgetting?.length ?? 0) > 1;
+  const dialogSubject = forgetting ? (bulk ? `${forgetting.length} Gone Agents` : forgetting[0]!.callsign) : "";
   return (
     <section className="hh-page" aria-labelledby="agents-h">
       <div className="hh-page-head">
         <h1 className="hh-heading-lg" id="agents-h" tabIndex={-1}>
           Agents <span className="hh-mono">· {agents.length}</span>
         </h1>
+        {gone.length ? (
+          <button type="button" className="hh-button" data-size="sm" aria-haspopup="dialog" onClick={() => askForget(gone)}>
+            <Icon name="trash" /> Forget {gone.length} Gone
+          </button>
+        ) : null}
       </div>
       <div className="hh-tabs" role="tablist" aria-label="Agents views">
         {(["roster", "lanes"] as const).map((t) => (
@@ -426,11 +448,11 @@ export function Agents() {
                   <Icon name="check" /> Forgotten
                 </span>
                 <strong>
-                  {forgotten.callsign} forgotten at {hhmm(forgotten.at)}
+                  {callsignList(forgotten.agents)} forgotten at {hhmm(forgotten.at)}
                 </strong>
                 <div className="hh-body-sm">
-                  It is hidden from this roster until it next calls the Hub.
-                  {forgotten.rounds.length ? ` Its ${plural(forgotten.rounds.length, "pending Round")} ${forgotten.rounds.length === 1 ? "was" : "were"} cancelled and stay${forgotten.rounds.length === 1 ? "s" : ""} in the Feed and the log.` : ""}
+                  {forgotten.agents.length === 1 ? "It is" : "They are"} hidden from this roster until {forgotten.agents.length === 1 ? "it next calls" : "each next calls"} the Hub.
+                  {forgotten.rounds.length ? ` ${forgotten.agents.length === 1 ? "Its" : "Their"} ${plural(forgotten.rounds.length, "pending Round")} ${forgotten.rounds.length === 1 ? "was" : "were"} cancelled and stay${forgotten.rounds.length === 1 ? "s" : ""} in the Feed and the log.` : ""}
                 </div>
               </div>
             ) : null}
@@ -450,7 +472,7 @@ export function Agents() {
             ) : (
               <ul className="hh-agent-roster" aria-label={`Agents · ${agents.length}`} data-density="compact">
                 {agents.map((a) => (
-                  <AgentCard key={a.id} agent={a} onForget={askForget} />
+                  <AgentCard key={a.id} agent={a} onForget={(agent) => askForget([agent])} />
                 ))}
               </ul>
             )}
@@ -472,7 +494,7 @@ export function Agents() {
       >
         <div className="hh-overlay-head">
           <h2 className="hh-heading-md" id="forget-h">
-            Forget {forgetting?.callsign}?
+            Forget {dialogSubject}?
           </h2>
           <button type="button" className="hh-icon-button" data-variant="ghost" aria-label="Close" onClick={close}>
             <Icon name="x" />
@@ -480,16 +502,17 @@ export function Agents() {
         </div>
         <div className="hh-overlay-body">
           <p className="hh-body" id="forget-d">
-            {pendingOf ? `Its ${plural(pendingOf, "pending Round")} ${pendingOf === 1 ? "is" : "are"} cancelled and stay${pendingOf === 1 ? "s" : ""} in the log as cancelled by you. ` : ""}
-            The session is hidden from the roster until it next calls the Hub.
+            {bulk ? `${callsignList(forgetting!)}. ` : ""}
+            {pendingOf ? `${bulk ? "Their" : "Its"} ${plural(pendingOf, "pending Round")} ${pendingOf === 1 ? "is" : "are"} cancelled and stay${pendingOf === 1 ? "s" : ""} in the log as cancelled by you. ` : ""}
+            {bulk ? "Each session is hidden from the roster until it next calls the Hub." : "The session is hidden from the roster until it next calls the Hub."}
           </p>
         </div>
         <div className="hh-overlay-foot">
           <button ref={keep} type="button" className="hh-button" onClick={close}>
-            Keep {forgetting?.callsign}
+            Keep {bulk ? "them" : dialogSubject}
           </button>
           <button type="button" className="hh-button" data-variant="destructive" onClick={confirm}>
-            <Icon name="trash" /> Forget {forgetting?.callsign}
+            <Icon name="trash" /> Forget {dialogSubject}
           </button>
         </div>
       </dialog>

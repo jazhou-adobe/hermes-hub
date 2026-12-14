@@ -160,6 +160,12 @@ function parseLogFilter(url: URL): LogFilter {
   const filter: LogFilter = {};
   const outcome = p.get("outcome");
   if (outcome !== null && isOutcome(outcome)) filter.outcome = outcome;
+  const type = p.get("type");
+  if (type === "round" || type === "revision") filter.type = type;
+  const delivery = p.get("delivery");
+  if (delivery === "delivered" || delivery === "not_picked_up") filter.delivery = delivery;
+  const setBy = p.get("set_by");
+  if (setBy === "human" || setBy === "policy" || setBy === "advisor") filter.set_by = setBy;
   const sessionId = p.get("session_id");
   if (sessionId !== null) filter.session_id = sessionId;
   const callsign = p.get("callsign");
@@ -172,6 +178,10 @@ function parseLogFilter(url: URL): LogFilter {
   if (to !== null) filter.to = to;
   const q = p.get("q");
   if (q !== null && q !== "") filter.q = q;
+  const limit = p.get("limit");
+  if (limit !== null && /^\d+$/.test(limit)) filter.limit = Number(limit);
+  const offset = p.get("offset");
+  if (offset !== null && /^\d+$/.test(offset)) filter.offset = Number(offset);
   return filter;
 }
 
@@ -523,7 +533,17 @@ export async function startServer(
       "/cc/log": {
         GET: handle((req) => {
           const filter = parseLogFilter(new URL(req.url));
-          return Response.json({ entries: engine.log(filter), db_size_bytes: engine.dbSizeBytes() });
+          return Response.json({ entries: engine.log(filter), total: engine.logTotal(filter), db_size_bytes: engine.dbSizeBytes() });
+        }),
+      },
+      "/cc/log/facets": {
+        GET: handle(() => Response.json(engine.logFacets())),
+      },
+      "/cc/log/days": {
+        // `tz` is the browser's IANA zone, so each count lands on the same local day as the List's day groups.
+        GET: handle((req) => {
+          const url = new URL(req.url);
+          return Response.json(engine.logDays(parseLogFilter(url), url.searchParams.get("tz") ?? "UTC"));
         }),
       },
       "/cc/log/export": {

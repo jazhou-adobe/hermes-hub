@@ -53,6 +53,7 @@ Legend: **Reused** = already specified and used as is. **Composed** = built here
 ## Still open after 0b316ce
 
 - **Long config path in `.hh-config-source`.** The read-only config line has `flex-wrap` but no wrap rule for its children, so a long `config.toml` path (one unbroken mono word, e.g. under a temp `HERMES_HUB_HOME`) widened Settings to 503 px at a 390 px viewport. Hub glue in `web/src/app.css`: `.hh-config-source > * { min-width: 0; overflow-wrap: anywhere }`. Master should add it to `.hh-config-source`.
+- **Other answer field inside `.hh-option`.** `.hh-option input` styles every input in an option as a choice mark (icon-sized, `appearance: none`, strip ink), so the `.hh-input` for an Other answer became a 32 px square, too small to see or click. Hub glue in `web/src/app.css`: `.hh-option .hh-option-other` restores the `.hh-input` look at full width. Master should scope the choice-mark rule to `input:is([type='checkbox'], [type='radio'])`.
 
 ## Simplified surfaces (not yet in the master)
 
@@ -76,6 +77,7 @@ The owner asked for fewer borders and lines (design review, 2026-12-14). Hub glu
   - **Ambient motion and the scene key.** Each plate has its own decorative motion layer, placed in plate space and resting at a calm, lit state under reduced motion: `.hh-standby-spark` (seeded points: console lamps, tower and flood lights, sky glints, city lights), `.hh-standby-lamp` (countdown lamps), `.hh-standby-vapour` (pad vapour, catapult steam), `.hh-standby-chase` (catapult chase lights), `.hh-standby-flash` (lightning), `.hh-standby-flyby` (shuttle, satellite, meteor), self-drawing constellation lines, and `.hh-standby-orbiting` (the night craft layer turning about the limb's centre). `s` / `Shift+S` step through the scenes with the transit; `.hh-standby-keys` in the bottom letterbox shows the key and the scene (`2/5 Planned hold`) while single-key shortcuts are on.
 - **Feed layout switch.** `.hh-feed-layout` (a `role="group"` of `.hh-chip`s in the Feed's `.hh-page-head`) picks Two columns (the design's `.hh-question` grid) or Wide: `.hh-feed[data-layout="wide"]` keeps `.hh-question` at one column at every width, so the response stacks under the prompt. Glue in `web/src/app.css`. Master should add a stacked Question variant.
 - **Feed counts in the app bar.** "N Rounds in the Feed · arrival order" moved from the Feed head to the app bar beside Pending (`.hh-app-bar-stat`, muted mono), shown on the Feed only.
+- **Answered log Calendar.** A List / Calendar `.hh-tabs` switch on the log; the Calendar is a month table (`.hh-log-calendar`, Monday first) of `.hh-log-calendar-day` cells: a day with Rounds is a `--hh-surface-card` button with its count, the day the List shows is `--hh-accent` with the word "Selected", today carries the word "Today", an empty day is bare text. Cells are separated by `border-spacing`, never outlines. Glue in `web/src/app.css`. Master should add a calendar (month grid) component to the log blueprint.
 
 ## Design Review viewer (styled locally, D2 #66)
 

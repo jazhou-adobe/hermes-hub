@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import type { Server } from "bun";
 import { migrate } from "../src/db/db.ts";
-import { Engine, type SessionRow } from "../src/hub/engine.ts";
+import { Engine, type Clock, type SessionRow } from "../src/hub/engine.ts";
 import { startServer } from "../src/hub/server.ts";
 import { validateAnswer, validateRound } from "../src/schema/validate.ts";
 import type { Round } from "../src/schema/types.ts";
@@ -119,6 +119,131 @@ describe("answered log: filters combine (AND)", () => {
   });
 });
 
+/** A clock the test advances itself, so each Round's decided_at is known. */
+class FakeClock implements Clock {
+  ms = Date.parse("2026-11-20T00:00:00.000Z");
+  now(): number {
+    return this.ms;
+  }
+  advance(seconds: number): void {
+    this.ms += seconds * 1000;
+  }
+}
+
+function clockedEngine(): { engine: Engine; db: Database; clock: FakeClock } {
+  const db = new Database(":memory:", { strict: true });
+  migrate(db);
+  const clock = new FakeClock();
+  return { engine: new Engine(db, "http://127.0.0.1:4747", clock), db, clock };
+}
+
+const TEXT_ROUND: Round = { schema: "hermes.round/v1", title: "Plain", questions: [{ id: "q1", kind: "text", prompt: "Anything?" }] };
+const ids = (entries: { meta: { round_id: string } }[]) => entries.map((e) => e.meta.round_id).sort();
+
+describe("answered log: Delivery filter", () => {
+  test("delivered and not picked up split the log and combine with Outcome", () => {
+    const { engine } = clockedEngine();
+    const s = session(engine, "a1");
+    const picked = submit(engine, s, TEXT_ROUND).round_id;
+    engine.send(picked, { questions: { q1: { value: { text: "yes" } } } });
+    engine.get(s, picked); // the Agent picks the Answer up
+    const waiting = submit(engine, s, TEXT_ROUND).round_id;
+    engine.send(waiting, { questions: { q1: { value: { text: "no" } } } });
+    const dismissed = submit(engine, s, TEXT_ROUND).round_id;
+    engine.dismiss(dismissed, {});
+    engine.get(s, dismissed);
+
+    expect(ids(engine.log({ delivery: "delivered" }))).toEqual([picked, dismissed].sort());
+    expect(ids(engine.log({ delivery: "not_picked_up" }))).toEqual([waiting]);
+    expect(ids(engine.log({ delivery: "delivered", outcome: "answered" }))).toEqual([picked]);
+    expect(engine.logTotal({ delivery: "not_picked_up", outcome: "dismissed" })).toBe(0);
+  });
+});
+
+describe("answered log: Set by filter", () => {
+  test("You, Policy and Advisor read each Question's setter; one Round can match several", () => {
+    const { engine, db, clock } = clockedEngine();
+    const s = session(engine, "a1");
+    const policyRound: Round = { ...TEXT_ROUND, questions: [{ id: "q1", kind: "single", prompt: "Which?", options: [{ id: "a", label: "A" }, { id: "b", label: "B" }], recommended: "a" }] };
+
+    // Expired: the policy applied the recommended value.
+    const expired = submit(engine, s, { ...policyRound, policy: { on_timeout: "apply_recommended", after_seconds: 10 } }).round_id;
+    // Mixed: one Question locked by its policy, the other sent by the Human.
+    const mixed = submit(engine, s, {
+      ...TEXT_ROUND,
+      questions: [{ ...policyRound.questions[0]!, policy: { on_timeout: "apply_recommended", after_seconds: 10 } }, { id: "q2", kind: "text", prompt: "And?" }],
+    }).round_id;
+    clock.advance(11);
+    engine.fireDue();
+    engine.stop();
+    engine.send(mixed, { questions: { q2: { value: { text: "mine" } } } });
+
+    // Advisor: the Human sent the Suggestion's value unchanged.
+    const advised = submit(engine, s, TEXT_ROUND).round_id;
+    db.query("UPDATE rounds SET suggestion = ? WHERE id = ?").run(
+      JSON.stringify({ advisor: "codex-review", run_id: "run_1", questions: { q1: { value: { text: "suggested" } } } }),
+      advised,
+    );
+    engine.send(advised, { questions: { q1: { value: { text: "suggested" } } } });
+
+    const human = submit(engine, s, TEXT_ROUND).round_id;
+    engine.send(human, { questions: { q1: { value: { text: "typed" } } } });
+    // Dismissed: no value set by anyone.
+    const dismissed = submit(engine, s, TEXT_ROUND).round_id;
+    engine.dismiss(dismissed, {});
+
+    expect(ids(engine.log({ set_by: "human" }))).toEqual([mixed, human].sort());
+    expect(ids(engine.log({ set_by: "policy" }))).toEqual([expired, mixed].sort());
+    expect(ids(engine.log({ set_by: "advisor" }))).toEqual([advised]);
+    expect(ids(engine.log({ set_by: "policy", outcome: "expired" }))).toEqual([expired]);
+    expect(engine.log({ set_by: "advisor", outcome: "dismissed" })).toEqual([]);
+  });
+});
+
+describe("answered log: pages", () => {
+  test("offset and limit pick a page, newest first; the total counts every match", () => {
+    const { engine, clock } = clockedEngine();
+    const a = session(engine, "alpha");
+    const b = session(engine, "bravo");
+    const made: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const id = submit(engine, a, { ...TEXT_ROUND, title: `alpha ${i}` }).round_id;
+      clock.advance(60);
+      engine.dismiss(id, {});
+      made.push(id);
+    }
+    const other = submit(engine, b, TEXT_ROUND).round_id;
+    clock.advance(60);
+    engine.dismiss(other, {});
+    const newestFirst = made.reverse();
+    const alpha = engine.log({ session_id: a.id })[0]!.meta.callsign;
+
+    expect(engine.log({ callsign: alpha, limit: 2, offset: 2 }).map((e) => e.meta.round_id)).toEqual(newestFirst.slice(2, 4));
+    expect(engine.log({ callsign: alpha, limit: 2, offset: 4 }).map((e) => e.meta.round_id)).toEqual(newestFirst.slice(4));
+    expect(engine.log({ callsign: alpha, limit: 0 })).toEqual([]);
+    expect(engine.logTotal({ callsign: alpha, limit: 2, offset: 2 })).toBe(5);
+    expect(engine.logTotal({})).toBe(6);
+  });
+});
+
+describe("answered log: calendar day counts", () => {
+  test("days are cut at the time zone's local midnight", () => {
+    const { engine, clock } = clockedEngine();
+    const s = session(engine, "a1");
+    clock.advance(3 * 3600); // 2026-11-20T03:00Z: 19:00 on the 19th in Los Angeles (UTC−8)
+    const early = submit(engine, s, TEXT_ROUND).round_id;
+    engine.dismiss(early, {});
+    clock.advance(7 * 3600); // 2026-11-20T10:00Z: 02:00 on the 20th in Los Angeles
+    const late = submit(engine, s, TEXT_ROUND).round_id;
+    engine.send(late, { questions: { q1: { value: { text: "ok" } } } });
+
+    expect(engine.logDays({})).toEqual({ "2026-11-20": 2 });
+    expect(engine.logDays({}, "America/Los_Angeles")).toEqual({ "2026-11-19": 1, "2026-11-20": 1 });
+    expect(engine.logDays({ outcome: "answered" }, "America/Los_Angeles")).toEqual({ "2026-11-20": 1 });
+    expect(engine.logDays({}, "Asia/Tokyo")).toEqual({ "2026-11-20": 2 });
+  });
+});
+
 describe("answered log: a Draft that was never sent", () => {
   test("shows as Not sent with its content retrievable", () => {
     const engine = newEngine();
@@ -162,12 +287,12 @@ afterEach(() => {
   for (const server of servers.splice(0)) server.stop(true);
 });
 
-async function up(): Promise<{ url: string; engine: Engine }> {
+async function up(clock?: Clock): Promise<{ url: string; engine: Engine }> {
   const db = new Database(":memory:", { strict: true });
   migrate(db);
   const port = freePort();
   const url = `http://127.0.0.1:${port}`;
-  const engine = new Engine(db, url);
+  const engine = new Engine(db, url, clock);
   const server = await startServer(engine, port);
   servers.push(server);
   return { url, engine };
@@ -202,7 +327,46 @@ describe("GET /cc/log and /cc/log/export over HTTP", () => {
     expect(typeof body.db_size_bytes).toBe("number");
 
     const miss = await fetch(`${url}/cc/log?outcome=answered`);
-    expect((await miss.json()).entries).toEqual([]);
+    expect(await miss.json()).toMatchObject({ entries: [], total: 0 });
+  });
+
+  test("/cc/log pages with limit and offset; /cc/log/days and /cc/log/facets read the same filters", async () => {
+    const clock = new FakeClock();
+    const { url, engine } = await up(clock);
+    const s = session(engine, "a1", "/Users/jazhou/proj-a");
+    const made: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      clock.advance(6 * 3600); // 06:00Z, 12:00Z, 18:00Z on 2026-11-20
+      const id = submit(engine, s, TEXT_ROUND).round_id;
+      engine.dismiss(id, {});
+      made.push(id);
+    }
+
+    const page = await (await fetch(`${url}/cc/log?limit=2&offset=2`)).json();
+    expect(page.total).toBe(3);
+    expect(page.entries.map((e: { meta: { round_id: string } }) => e.meta.round_id)).toEqual([made[0]]);
+    expect(await (await fetch(`${url}/cc/log?limit=0`)).json()).toMatchObject({ entries: [], total: 3 });
+    expect((await (await fetch(`${url}/cc/log?type=revision`)).json()).total).toBe(0);
+    expect((await (await fetch(`${url}/cc/log?delivery=not_picked_up&set_by=human`)).json()).total).toBe(0);
+
+    // 18:00Z on the 20th is 03:00 on the 21st in Tokyo (UTC+9).
+    expect(await (await fetch(`${url}/cc/log/days?tz=Asia%2FTokyo`)).json()).toEqual({ "2026-11-20": 2, "2026-11-21": 1 });
+    expect(await (await fetch(`${url}/cc/log/days?tz=Asia%2FTokyo&outcome=answered`)).json()).toEqual({});
+
+    const facets = await (await fetch(`${url}/cc/log/facets`)).json();
+    expect(facets).toEqual({ callsigns: [engine.log({})[0]!.meta.callsign], projects: ["/Users/jazhou/proj-a"] });
+  });
+
+  test("/cc/log/export ignores limit and offset: it exports the whole filtered log", async () => {
+    const { url, engine } = await up();
+    const s = session(engine, "a1");
+    for (let i = 0; i < 3; i++) engine.dismiss(submit(engine, s, TEXT_ROUND).round_id, {});
+    const answered = submit(engine, s, TEXT_ROUND).round_id;
+    engine.send(answered, { questions: { q1: { value: { text: "ok" } } } });
+
+    expect(await (await fetch(`${url}/cc/log/export?limit=1&offset=1`)).json()).toHaveLength(4);
+    expect(await (await fetch(`${url}/cc/log/export?outcome=dismissed&limit=1`)).json()).toHaveLength(3);
+    expect(engine.exportLog({ limit: 1, offset: 3 })).toHaveLength(4);
   });
 
   test("/cc/log/export downloads the filtered array with a Content-Disposition header", async () => {
