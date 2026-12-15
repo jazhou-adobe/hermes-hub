@@ -86,7 +86,6 @@
   --standby-well: var(--flight-director-well, var(--hh-code));
   --standby-ink: var(--flight-director-phosphor, var(--hh-live));
   --standby-star: color-mix(in srgb, var(--standby-ink) 30%, var(--hh-strip));
-  --standby-sweep: 6s;
 }
 .hh-standby[data-size='compact'] {
   --standby-scope: 8.5rem;
@@ -145,12 +144,6 @@
 .hh-standby-star {
   fill: var(--standby-star);
 }
-.hh-standby-star[data-twinkle] {
-  animation: hh-standby-twinkle 3.2s var(--hh-easing-standard) infinite alternate;
-}
-.hh-standby-star[data-twinkle]:nth-of-type(3n) {
-  animation-duration: 4.6s;
-}
 .hh-standby-grid {
   fill: none;
   stroke: color-mix(in srgb, var(--standby-ink) 40%, transparent);
@@ -195,7 +188,6 @@
   inset: 4%;
   border-radius: 50%;
   background: conic-gradient(from 0turn, transparent 0 0.7turn, color-mix(in srgb, var(--standby-ink) 38%, transparent) 1turn);
-  animation: hh-standby-spin var(--standby-sweep) var(--hh-easing-linear) infinite;
   pointer-events: none;
 }
 .hh-standby-sweep::after {
@@ -207,45 +199,19 @@
   height: 50%;
   background: linear-gradient(to top, transparent, var(--standby-ink));
 }
-.hh-standby-sky {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  border-radius: 50%;
-  pointer-events: none;
-}
-.hh-standby-meteor {
-  position: absolute;
-  top: 22%;
-  left: -30%;
-  width: 30%;
-  height: var(--hh-border-width-thin);
-  background: linear-gradient(90deg, transparent, var(--standby-star));
-  rotate: 16deg;
-  opacity: 0;
-  animation: hh-standby-meteor 13s var(--hh-easing-exit) 5s infinite;
-}
-.hh-standby[data-size='compact'] .hh-standby-meteor {
-  display: none;
-}
-
-/* Orbits: a ring-sized box turning about the well's centre; the craft rides its top edge and counter-turns upright. */
+/* Orbits: a ring-sized box set at its phase about the well's centre; the craft rides its top edge, turned back upright. */
 .hh-standby-orbit {
   position: absolute;
   border-radius: 50%;
   rotate: calc(var(--phase) * 1turn);
-  animation: hh-standby-spin var(--period) var(--hh-easing-linear) infinite;
 }
 .hh-standby-orbit[data-ring='1'] {
-  --period: 50s;
   inset: 33%;
 }
 .hh-standby-orbit[data-ring='2'] {
-  --period: 80s;
   inset: 22%;
 }
 .hh-standby-orbit[data-ring='3'] {
-  --period: 120s;
   inset: 11%;
 }
 .hh-standby-craft {
@@ -256,7 +222,6 @@
   width: 0;
   height: 0;
   rotate: calc(var(--phase) * -1turn);
-  animation: hh-standby-spin var(--period) var(--hh-easing-linear) infinite reverse;
 }
 /* The well stays dark in every palette, so agent colours are lifted toward the strip paper to stay legible on it
    (Day shift's agent colours are tuned for light planes). */
@@ -286,20 +251,8 @@
   rotate: none;
   border-radius: 50%;
 }
-.hh-standby-craft-mark::after {
-  content: '';
-  position: absolute;
-  inset: calc(var(--hh-space-1) * -1);
-  border: var(--hh-border-width-thin) solid var(--agent-colour);
-  border-radius: 50%;
-  opacity: 0;
-  animation: hh-standby-ping 4s var(--hh-easing-enter) var(--ping-delay, 0s) infinite;
-}
 .hh-standby-craft[data-idle] .hh-standby-craft-mark {
   opacity: var(--hh-opacity-disabled);
-}
-.hh-standby-craft[data-idle] .hh-standby-craft-mark::after {
-  animation: none;
 }
 .hh-standby-craft-label {
   position: absolute;
@@ -380,7 +333,6 @@
   margin-inline-start: var(--hh-space-1);
   vertical-align: text-bottom;
   background: currentColor;
-  animation: hh-standby-blink 1s steps(1, end) infinite;
 }
 .hh-standby-station {
   margin-inline-end: var(--hh-space-1);
@@ -469,8 +421,8 @@
   }
 }
 
-/* Sky: the Milky Way photograph (ESO/S. Brunier, CC BY 4.0), graded toward the palette's phosphor, drifting slowly;
-   bright glints drift faster on a nearer depth; the sun sits off-frame upper left with an anamorphic streak. */
+/* Sky: the Milky Way photograph (ESO/S. Brunier, CC BY 4.0), graded toward the palette's phosphor, with bright glints
+   over it; the sun sits off-frame upper left with an anamorphic streak. */
 .hh-standby-space {
   position: absolute;
   inset: -4%;
@@ -485,20 +437,16 @@
   pointer-events: none;
 }
 .hh-standby-photo {
-  --drift: -1.2%, 0.8%;
   position: absolute;
   inset: 0;
   background: url('./assets/standby/milky-way.webp') center / cover no-repeat;
   filter: brightness(0.85) saturate(0.75);
-  animation: hh-standby-parallax 120s var(--hh-easing-standard) infinite alternate;
 }
 .hh-standby-glints {
-  --drift: -2.8%, 1.6%;
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  animation: hh-standby-parallax 50s var(--hh-easing-standard) infinite alternate;
 }
 .hh-standby-sun {
   position: absolute;
@@ -516,7 +464,6 @@
     transparent 62%
   );
   mix-blend-mode: screen;
-  animation: hh-standby-glare 9s var(--hh-easing-standard) infinite alternate;
 }
 .hh-standby-streak {
   position: absolute;
@@ -538,9 +485,6 @@
   width: var(--standby-scope);
   translate: -50% -50%;
   animation: hh-standby-focus 2.6s var(--hh-easing-enter) both;
-}
-.hh-standby-drift {
-  animation: hh-standby-camera 40s var(--hh-easing-standard) 2.6s infinite alternate;
 }
 .hh-standby[data-size='full'] .hh-standby-scope {
   width: 100%;
@@ -732,12 +676,6 @@
 .hh-standby-overlay * {
   vector-effect: non-scaling-stroke;
 }
-.hh-standby-overlay [data-live] circle,
-.hh-standby-newest circle + circle {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: hh-standby-ping 4s var(--hh-easing-enter) infinite;
-}
 /* Sky chart: the constellations (drawing themselves in once the plate has focused), and a ring round the newest
    star (the photograph's own amber one). */
 .hh-standby-overlay polyline {
@@ -752,16 +690,13 @@
   fill: var(--hh-strip);
   stroke: none;
 }
-.hh-standby-node[data-twinkle] {
-  animation: hh-standby-twinkle 3.2s var(--hh-easing-standard) infinite alternate;
-}
 .hh-standby-newest {
   stroke: var(--hh-strip);
 }
 .hh-standby-newest circle:first-child {
   stroke-dasharray: 4 5;
 }
-/* Night pass: tracks parallel to the limb, bearing marks, the Agents as craft; the sunrise breathing on the limb. */
+/* Night pass: tracks parallel to the limb, bearing marks, the Agents as craft; the sunrise glowing on the limb. */
 .hh-standby-night-track {
   stroke: var(--standby-ink);
   stroke-opacity: 0.5;
@@ -795,11 +730,9 @@
   background: radial-gradient(circle, color-mix(in srgb, var(--hh-strip) 60%, transparent) 0, color-mix(in srgb, var(--hh-strip) 14%, transparent) 12%, transparent 60%);
   mix-blend-mode: screen;
   opacity: 0.5;
-  animation: hh-standby-glare 9s var(--hh-easing-standard) infinite alternate;
 }
 
-/* Ambient motion on the plates: points of light, lamps, vapour, chase lights, flashes and craft crossing the frame.
-   Each rests at its calm state, so reduced motion leaves a still, lit picture. */
+/* Lights on the plates: points of light, lamps and chase lights, held steady; only the plate's camera push moves. */
 .hh-standby-spark {
   position: absolute;
   width: var(--size, 3px);
@@ -809,7 +742,6 @@
   background: var(--hh-strip);
   box-shadow: 0 0 0.5rem 0.0625rem color-mix(in srgb, var(--hh-strip) 60%, transparent);
   opacity: 0.7;
-  animation: hh-standby-twinkle var(--period, 3s) var(--hh-easing-standard) var(--delay, 0s) infinite alternate;
 }
 .hh-standby-spark[data-kind='console'] {
   width: 0.3rem;
@@ -817,7 +749,6 @@
   border-radius: 0;
   background: var(--standby-ink);
   box-shadow: 0 0 0.375rem color-mix(in srgb, var(--standby-ink) 70%, transparent);
-  animation: hh-standby-blink var(--period, 3s) steps(1, end) var(--delay, 0s) infinite;
 }
 .hh-standby-spark[data-kind='city'] {
   width: 2px;
@@ -828,7 +759,7 @@
 .hh-standby-spark[data-kind='flood'] {
   box-shadow: 0 0 1.25rem 0.375rem color-mix(in srgb, var(--hh-strip) 45%, transparent);
 }
-/* Launch control's countdown lamps flicker in turn. */
+/* Launch control's countdown lamps. */
 .hh-standby-lamp {
   position: absolute;
   width: 6%;
@@ -838,28 +769,8 @@
   background: radial-gradient(closest-side, color-mix(in srgb, var(--hh-pending) 70%, var(--hh-strip)), transparent);
   mix-blend-mode: screen;
   opacity: 0.45;
-  animation: hh-standby-flicker 3.2s steps(1, end) var(--delay, 0s) infinite;
 }
-/* Vapour rolling off the pad (and steam off the catapult), rising and thinning. */
-.hh-standby-vapour {
-  --vx: 12%;
-  position: absolute;
-  width: 14%;
-  aspect-ratio: 2;
-  translate: -50% -50%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--hh-strip) 55%, transparent), transparent);
-  filter: blur(0.75rem);
-  mix-blend-mode: screen;
-  opacity: 0;
-  animation: hh-standby-vent 12s var(--hh-easing-standard) var(--delay, 0s) infinite;
-}
-.hh-standby-vapour[data-kind='steam'] {
-  --vx: -18%;
-  width: 10%;
-  animation-duration: 10s;
-}
-/* The catapult's chase lights run toward the craft on the rail. */
+/* The catapult's chase lights along the rail to the craft. */
 .hh-standby-chase {
   position: absolute;
   width: 0.4rem;
@@ -869,57 +780,6 @@
   background: color-mix(in srgb, var(--hh-pending) 60%, var(--hh-strip));
   box-shadow: 0 0 0.75rem 0.25rem color-mix(in srgb, var(--hh-pending) 55%, transparent);
   opacity: 0.25;
-  animation: hh-standby-chase 1.8s var(--hh-easing-exit) var(--delay, 0s) infinite;
-}
-/* Lightning lighting the clouds from inside, a double flash now and then. */
-.hh-standby-flash {
-  position: absolute;
-  width: 16%;
-  aspect-ratio: 1;
-  translate: -50% -50%;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, color-mix(in srgb, var(--hh-info) 40%, var(--hh-strip)), transparent);
-  mix-blend-mode: screen;
-  opacity: 0;
-  animation: hh-standby-lightning var(--period, 9s) linear var(--delay, 0s) infinite;
-}
-/* A light crossing the frame left to right: a shuttle off the deck, a satellite over the night side, a meteor. */
-.hh-standby-flyby {
-  position: absolute;
-  width: 7%;
-  height: 2px;
-  translate: 0 -50%;
-  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--hh-strip) 70%, transparent));
-  opacity: 0;
-  animation: hh-standby-flyby 28s linear var(--delay, 0s) infinite;
-}
-.hh-standby-flyby::after {
-  content: '';
-  position: absolute;
-  right: -2px;
-  top: -2px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--hh-strip);
-  box-shadow: 0 0 0.625rem 0.125rem var(--hh-strip);
-}
-.hh-standby-flyby[data-kind='meteor'] {
-  width: 12%;
-  rotate: 14deg;
-  animation-name: hh-standby-meteor-run;
-  animation-duration: 13s;
-}
-.hh-standby-flyby[data-kind='satellite'] {
-  width: 2%;
-  animation-duration: 40s;
-}
-/* Night side: the craft layer turns about the limb's centre, so craft and labels slide along their tracks. */
-.hh-standby-orbiting {
-  position: absolute;
-  inset: 0;
-  transform-origin: 51.04% 347.96%;
-  animation: hh-standby-arc 40s var(--hh-easing-standard) 2.6s infinite alternate;
 }
 
 /* The scene key, bottom left in the letterbox. */
@@ -1230,11 +1090,6 @@
   }
 }
 
-@keyframes hh-standby-spin {
-  to {
-    transform: rotate(1turn);
-  }
-}
 @keyframes hh-standby-fade-in {
   from {
     opacity: 0;
@@ -1258,103 +1113,6 @@
   }
   to {
     stroke-dashoffset: 0;
-  }
-}
-@keyframes hh-standby-flicker {
-  0%,
-  100% {
-    opacity: 0.45;
-  }
-  8% {
-    opacity: 1;
-  }
-  12% {
-    opacity: 0.55;
-  }
-  16% {
-    opacity: 0.95;
-  }
-  55% {
-    opacity: 0.6;
-  }
-}
-@keyframes hh-standby-vent {
-  0% {
-    opacity: 0;
-    transform: scale(0.6);
-  }
-  20% {
-    opacity: 0.6;
-  }
-  100% {
-    opacity: 0;
-    transform: translate(var(--vx), -45%) scale(1.9);
-  }
-}
-@keyframes hh-standby-chase {
-  0% {
-    opacity: 1;
-    transform: scale(1.6);
-  }
-  22%,
-  100% {
-    opacity: 0.25;
-    transform: none;
-  }
-}
-@keyframes hh-standby-lightning {
-  0%,
-  100% {
-    opacity: 0;
-  }
-  2% {
-    opacity: 0.9;
-  }
-  3% {
-    opacity: 0.1;
-  }
-  4.5% {
-    opacity: 0.7;
-  }
-  7% {
-    opacity: 0;
-  }
-}
-@keyframes hh-standby-flyby {
-  0% {
-    opacity: 0;
-    transform: translateX(-100%);
-  }
-  2%,
-  30% {
-    opacity: 1;
-  }
-  32%,
-  100% {
-    opacity: 0;
-    transform: translateX(1450%);
-  }
-}
-@keyframes hh-standby-meteor-run {
-  0% {
-    opacity: 0;
-    transform: translateX(0);
-  }
-  1% {
-    opacity: 1;
-  }
-  7%,
-  100% {
-    opacity: 0;
-    transform: translateX(520%);
-  }
-}
-@keyframes hh-standby-arc {
-  from {
-    transform: rotate(-1.6deg);
-  }
-  to {
-    transform: rotate(1.6deg);
   }
 }
 @keyframes hh-standby-leave {
@@ -1430,22 +1188,6 @@
     opacity: 0;
   }
 }
-@keyframes hh-standby-camera {
-  to {
-    transform: scale(1.05) rotate(2deg) translate(-1%, 1%);
-  }
-}
-@keyframes hh-standby-glare {
-  to {
-    opacity: 0.75;
-    scale: 0.95;
-  }
-}
-@keyframes hh-standby-parallax {
-  to {
-    transform: translate(var(--drift));
-  }
-}
 @keyframes hh-standby-bars {
   from {
     height: 50%;
@@ -1466,47 +1208,12 @@
     transform: translateY(var(--hh-space-3));
   }
 }
-@keyframes hh-standby-twinkle {
-  to {
-    opacity: 0.2;
-  }
-}
-@keyframes hh-standby-ping {
-  0% {
-    opacity: 0.9;
-    transform: scale(0.5);
-  }
-  45%,
-  100% {
-    opacity: 0;
-    transform: scale(3);
-  }
-}
-@keyframes hh-standby-meteor {
-  0% {
-    opacity: 0;
-    transform: translateX(0);
-  }
-  2% {
-    opacity: 1;
-  }
-  9%,
-  100% {
-    opacity: 0;
-    transform: translateX(520%);
-  }
-}
 @keyframes hh-standby-type {
   from {
     clip-path: inset(0 100% 0 0);
   }
   to {
     clip-path: inset(0);
-  }
-}
-@keyframes hh-standby-blink {
-  50% {
-    opacity: 0;
   }
 }
 
@@ -1989,6 +1696,14 @@
   .hh-standby *::after {
     animation: none !important;
   }
+}
+
+/* A Standby nobody is looking at (window in the background, or a minute without input) holds its frame. */
+.hh-standby[data-paused],
+.hh-standby[data-paused] *,
+.hh-standby[data-paused] *::before,
+.hh-standby[data-paused] *::after {
+  animation-play-state: paused !important;
 }
 
 /* ==================== R5 slice: the compact Revision card and the Feed shelf (web/src/feed/RevisionRound.tsx, Shelf.tsx) ==================== */

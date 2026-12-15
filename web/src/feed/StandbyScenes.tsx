@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import type { AgentView, LogEntry } from "../../../src/hub/engine.ts";
 import { fetchLog } from "../api.ts";
 import { callsignTone, countdown, hhmm, hhmmss, plural } from "../format.ts";
@@ -18,6 +18,52 @@ export type Line = [station: string, words: string];
 
 const CHATTER_MS = 8000;
 
+// ── Ambient pause: Standby holds still while nobody is looking ─────────────────────────────────────────
+
+/** A minute without pointer, wheel or key input pauses the ambient motion; any input in a focused window resumes it. */
+const IDLE_MS = 60_000;
+const WAKE_EVENTS = ["pointermove", "pointerdown", "keydown", "wheel", "focus", "blur"] as const;
+
+let paused = false;
+let idleTimer: number | undefined;
+const pauseListeners = new Set<() => void>();
+
+function setPaused(next: boolean): void {
+  if (paused === next) return;
+  paused = next;
+  for (const l of pauseListeners) l();
+}
+
+function wake(): void {
+  window.clearTimeout(idleTimer);
+  setPaused(!document.hasFocus());
+  idleTimer = window.setTimeout(() => setPaused(true), IDLE_MS);
+}
+
+function subscribePause(listener: () => void): () => void {
+  if (pauseListeners.size === 0) {
+    for (const e of WAKE_EVENTS) window.addEventListener(e, wake, { capture: true, passive: true });
+    wake();
+  }
+  pauseListeners.add(listener);
+  return () => {
+    pauseListeners.delete(listener);
+    if (pauseListeners.size > 0) return;
+    for (const e of WAKE_EVENTS) window.removeEventListener(e, wake, { capture: true });
+    window.clearTimeout(idleTimer);
+  };
+}
+
+/** Whether Standby's motion is paused right now: the window is in the background, or idle for IDLE_MS. */
+export function ambientPaused(): boolean {
+  return paused;
+}
+
+/** `ambientPaused`, re-rendering when it changes. Mounting the first subscriber starts the idle clock. */
+export function useAmbientPaused(): boolean {
+  return useSyncExternalStore(subscribePause, ambientPaused);
+}
+
 /** A seeded generator, so a chart lands the same way on every visit. */
 export function seeded(seed: number): () => number {
   let s = seed >>> 0;
@@ -35,13 +81,15 @@ export function hash(text: string): number {
   return h;
 }
 
-/** Loop chatter typed onto a teletype strip, one line every 8 s. Decorative, so hidden from assistive tech. */
+/** Loop chatter typed onto a teletype strip, one line every 8 s while Standby is not paused. Decorative, so hidden from assistive tech. */
 export function Chatter({ lines }: { lines: Line[] }) {
   const [n, setN] = useState(() => Math.floor(Date.now() / CHATTER_MS));
+  const still = useAmbientPaused();
   useEffect(() => {
+    if (still) return;
     const id = setInterval(() => setN((v) => v + 1), CHATTER_MS);
     return () => clearInterval(id);
-  }, []);
+  }, [still]);
   const line = n % lines.length;
   const [station, words] = lines[line]!;
   return (
@@ -125,7 +173,7 @@ function Plate({ children }: { children?: ReactNode }) {
   );
 }
 
-/** A point in the plate's 1920 × 1080 space as percentages of the plate, plus any custom properties for its motion. */
+/** A point in the plate's 1920 × 1080 space as percentages of the plate, plus any custom properties for its look. */
 function at(x: number, y: number, vars: Record<string, string> = {}): CSSProperties {
   return { left: `${(x / 1920) * 100}%`, top: `${(y / 1080) * 100}%`, ...vars } as CSSProperties;
 }
@@ -142,14 +190,14 @@ function Tag(props: { x: number; y: number; agent?: string; status: string; name
 
 type Spark = [x: number, y: number, vars: Record<string, string>];
 
-/** Seeded points of light in a box on the plate, each with its own delay, period and size. `skip` boxes stay dark. */
+/** Seeded points of light in a box on the plate, each with its own size. `skip` boxes stay dark. */
 function sparks(seed: number, count: number, box: [number, number, number, number], skip: [number, number, number, number][] = []): Spark[] {
   const rand = seeded(seed);
   const out: Spark[] = [];
   while (out.length < count) {
     const x = box[0] + rand() * (box[2] - box[0]);
     const y = box[1] + rand() * (box[3] - box[1]);
-    const vars = { "--delay": `${(rand() * 6).toFixed(2)}s`, "--period": `${(2 + rand() * 4).toFixed(2)}s`, "--size": `${(2 + rand() * 3).toFixed(1)}px` };
+    const vars = { "--size": `${(2 + rand() * 3).toFixed(1)}px` };
     if (!skip.some(([x1, y1, x2, y2]) => x >= x1 && x <= x2 && y >= y1 && y <= y2)) out.push([x, y, vars]);
   }
   return out;
@@ -165,12 +213,7 @@ function Sparks({ points, kind }: { points: Spark[]; kind: string }) {
   );
 }
 
-/** A light crossing the frame along a row of the plate: a satellite, a shuttle, a meteor. */
-function Flyby({ y, kind, delay }: { y: number; kind: string; delay: string }) {
-  return <span className="hh-standby-flyby" data-kind={kind} style={at(0, y, { "--delay": delay })}></span>;
-}
-
-// Ambient motion, placed on the photographs (plate space).
+// Lights, placed on the photographs (plate space).
 /** Launch control: the console lamps along the desks, the lights up the launch tower. */
 const HOLD_CONSOLES = sparks(3, 22, [40, 900, 1880, 960]);
 const HOLD_TOWER = sparks(5, 9, [600, 280, 780, 640]);
@@ -178,12 +221,6 @@ const HOLD_LAMPS: [number, number][] = [
   [824, 116],
   [950, 116],
   [1074, 116],
-];
-const HOLD_VAPOUR: [number, number, string][] = [
-  [1120, 650, "0s"],
-  [1260, 640, "3s"],
-  [1010, 670, "6s"],
-  [1380, 660, "9s"],
 ];
 /** The deck: the catapult's chase lights from the deck edge to the craft, the floodlights on their poles. */
 const DECK_CHASE = Array.from({ length: 14 }, (_, i): [number, number] => [560 + (620 * i) / 13, 500 - (155 * i) / 13]);
@@ -193,12 +230,8 @@ const SKY_GLINTS = sparks(13, 46, [0, 0, 1560, 900], [
   [160, 560, 1060, 1080],
   [1300, 300, 1920, 1080],
 ]);
-/** The night side: city lights below, lightning in the clouds. */
+/** The night side: city lights below. */
 const NIGHT_CITIES = sparks(21, 34, [120, 660, 760, 920]);
-const NIGHT_FLASHES: [number, number, string, string][] = [
-  [500, 110, "1s", "7s"],
-  [190, 210, "4s", "11s"],
-];
 
 const quietFor = (loop: Loop): string => (loop.quietSince > 0 ? countdown(loop.now - loop.quietSince) : "00:00");
 const seen = (a: AgentView): string => `idle since ${hhmm(a.last_seen)}`;
@@ -217,11 +250,8 @@ export function HoldScene({ loop }: { loop: Loop }) {
   return (
     <>
       <Plate>
-        {HOLD_LAMPS.map(([x, y], i) => (
-          <span key={x} className="hh-standby-lamp" style={at(x, y, { "--delay": `${i * 0.4}s` })}></span>
-        ))}
-        {HOLD_VAPOUR.map(([x, y, delay]) => (
-          <span key={x} className="hh-standby-vapour" style={at(x, y, { "--delay": delay })}></span>
+        {HOLD_LAMPS.map(([x, y]) => (
+          <span key={x} className="hh-standby-lamp" style={at(x, y)}></span>
         ))}
         <Sparks points={HOLD_TOWER} kind="tower" />
         <Sparks points={HOLD_CONSOLES} kind="console" />
@@ -283,12 +313,9 @@ export function DeckScene({ loop }: { loop: Loop }) {
   return (
     <>
       <Plate>
-        <Flyby y={90} kind="shuttle" delay="4s" />
         {DECK_CHASE.map(([x, y], i) => (
-          <span key={i} className="hh-standby-chase" style={at(x, y, { "--delay": `${i * 0.09}s` })}></span>
+          <span key={i} className="hh-standby-chase" style={at(x, y)}></span>
         ))}
-        <span className="hh-standby-vapour" data-kind="steam" style={at(1300, 320, { "--delay": "0s" })}></span>
-        <span className="hh-standby-vapour" data-kind="steam" style={at(1240, 330, { "--delay": "5s" })}></span>
         <Sparks points={DECK_FLOODS} kind="flood" />
         <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
           {pinned.map((a, i) => (
@@ -432,13 +459,12 @@ export function SkyScene({ loop }: { loop: Loop }) {
     <>
       <Plate>
         <Sparks points={SKY_GLINTS} kind="glint" />
-        <Flyby y={120} kind="meteor" delay="3s" />
         <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
           {constellations.map((c) => (
             <g key={c.callsign} data-agent={callsignTone(c.callsign)}>
               {c.stars.length > 1 ? <polyline pathLength={1} points={c.stars.map(([x, y]) => `${x},${y}`).join(" ")} /> : null}
               {c.stars.map(([x, y], i) => (
-                <g key={i} className="hh-standby-node" data-twinkle={i % 3 === 0 || undefined}>
+                <g key={i} className="hh-standby-node">
                   <circle cx={x} cy={y} r="11" />
                   <circle cx={x} cy={y} r="4.5" />
                 </g>
@@ -499,11 +525,7 @@ export function NightScene({ loop }: { loop: Loop }) {
     <>
       <Plate>
         <span className="hh-standby-sunrise"></span>
-        {NIGHT_FLASHES.map(([x, y, delay, period]) => (
-          <span key={x} className="hh-standby-flash" style={at(x, y, { "--delay": delay, "--period": period })}></span>
-        ))}
         <Sparks points={NIGHT_CITIES} kind="city" />
-        <Flyby y={250} kind="satellite" delay="6s" />
         <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
           {NIGHT_TRACKS.map((offset, i) => (
             <circle key={offset} className="hh-standby-night-track" data-ring={i + 1} cx={LIMB.cx} cy={LIMB.cy} r={LIMB.r + offset} />
@@ -513,24 +535,19 @@ export function NightScene({ loop }: { loop: Loop }) {
             const [x2, y2] = onTrack(52, deg);
             return <line key={deg} className="hh-standby-night-mark" x1={x1} y1={y1} x2={x2} y2={y2} />;
           })}
-        </svg>
-        {/* The craft slide along their tracks: the layer turns about the limb's centre, which the tracks share. */}
-        <div className="hh-standby-orbiting">
-          <svg className="hh-standby-overlay" viewBox="0 0 1920 1080" focusable="false">
-            {craft.map((a, i) => {
-              const [x, y] = onTrack(NIGHT_TRACKS[i % NIGHT_TRACKS.length]!, NIGHT_BEARINGS[i]!);
-              return (
-                <g key={a.id} data-agent={callsignTone(a.callsign)} data-idle={a.liveness === "idle" || undefined} transform={`translate(${x} ${y})`}>
-                  <rect className="hh-standby-night-craft" x="-8" y="-8" width="16" height="16" transform="rotate(45)" />
-                </g>
-              );
-            })}
-          </svg>
           {craft.map((a, i) => {
             const [x, y] = onTrack(NIGHT_TRACKS[i % NIGHT_TRACKS.length]!, NIGHT_BEARINGS[i]!);
-            return <Tag key={a.id} x={x + 18} y={y - 14} anchor="above" agent={callsignTone(a.callsign)} status={a.liveness === "live" ? "Live" : seen(a)} name={a.callsign} />;
+            return (
+              <g key={a.id} data-agent={callsignTone(a.callsign)} data-idle={a.liveness === "idle" || undefined} transform={`translate(${x} ${y})`}>
+                <rect className="hh-standby-night-craft" x="-8" y="-8" width="16" height="16" transform="rotate(45)" />
+              </g>
+            );
           })}
-        </div>
+        </svg>
+        {craft.map((a, i) => {
+          const [x, y] = onTrack(NIGHT_TRACKS[i % NIGHT_TRACKS.length]!, NIGHT_BEARINGS[i]!);
+          return <Tag key={a.id} x={x + 18} y={y - 14} anchor="above" agent={callsignTone(a.callsign)} status={a.liveness === "live" ? "Live" : seen(a)} name={a.callsign} />;
+        })}
       </Plate>
       <Hud label="Station track · night pass" detail={`In shadow ${quietFor(loop)}`} now={loop.now} />
       <Caption
