@@ -2,7 +2,22 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { callsignTone, countdown, plural } from "../format.ts";
 import { isTextField } from "../keys.tsx";
 import { useNow, useStore } from "../store.ts";
-import { Caption, Chatter, DeckScene, hash, HoldScene, Hud, NightScene, Readouts, seeded, SkyScene, type Line, type Loop } from "./StandbyScenes.tsx";
+import {
+  ambientPaused,
+  Caption,
+  Chatter,
+  DeckScene,
+  hash,
+  HoldScene,
+  Hud,
+  NightScene,
+  Readouts,
+  seeded,
+  SkyScene,
+  useAmbientPaused,
+  type Line,
+  type Loop,
+} from "./StandbyScenes.tsx";
 
 /** Mission-control chatter for a quiet Feed: station, line. Decorative, so hidden from assistive tech. */
 const CHATTER: Line[] = [
@@ -28,16 +43,16 @@ interface Craft {
   idle: boolean;
 }
 
-type Star = [x: number, y: number, r: number, twinkle: boolean];
+type Star = [x: number, y: number, r: number];
 
 function stars(seed: number, count: number, w: number, h: number, size: [number, number]): Star[] {
   const rand = seeded(seed);
-  return Array.from({ length: count }, () => [rand() * w, rand() * h, size[0] + rand() * (size[1] - size[0]), rand() < 0.22]);
+  return Array.from({ length: count }, () => [rand() * w, rand() * h, size[0] + rand() * (size[1] - size[0])]);
 }
 
 /** Stars inside the chart's -100..100 space. */
-const CHART_STARS = stars(11, 24, 200, 200, [0.4, 0.9]).map(([x, y, r, t]): Star => [x - 100, y - 100, r, t]);
-/** Bright glints over the sky photo, twinkling and drifting on their own depth (1600 × 1000, sliced to fit). */
+const CHART_STARS = stars(11, 24, 200, 200, [0.4, 0.9]).map(([x, y, r]): Star => [x - 100, y - 100, r]);
+/** Bright glints over the sky photo (1600 × 1000, sliced to fit). */
 const GLINTS = stars(9, 18, 1600, 1000, [1.4, 2.4]);
 
 /** Orbit track radii in the chart's units: around the drawn planet (compact) or the photographed Earth (full). */
@@ -52,8 +67,8 @@ function Scope({ craft, full }: { craft: Craft[]; full: boolean }) {
     <div className="hh-standby-scope" aria-hidden="true">
       <div className="hh-standby-well">
         <svg className="hh-standby-chart" viewBox="-100 -100 200 200" focusable="false">
-          {CHART_STARS.map(([x, y, r, twinkle], i) => (
-            <circle key={i} className="hh-standby-star" data-twinkle={twinkle || undefined} cx={x} cy={y} r={r} />
+          {CHART_STARS.map(([x, y, r], i) => (
+            <circle key={i} className="hh-standby-star" cx={x} cy={y} r={r} />
           ))}
           <g className="hh-standby-grid">
             {tracks.map((r) => (
@@ -92,9 +107,6 @@ function Scope({ craft, full }: { craft: Craft[]; full: boolean }) {
         </svg>
         <span className="hh-standby-sweep"></span>
         {full ? <span className="hh-standby-earth"></span> : null}
-        <span className="hh-standby-sky">
-          <span className="hh-standby-meteor"></span>
-        </span>
         <span className="hh-standby-orbit" data-ring="3" style={{ "--phase": 0.58 } as CSSProperties}>
           <span className="hh-standby-craft" data-relay="true">
             <span className="hh-standby-craft-mark"></span>
@@ -106,7 +118,7 @@ function Scope({ craft, full }: { craft: Craft[]; full: boolean }) {
             key={c.callsign}
             className="hh-standby-orbit"
             data-ring={(i % RINGS) + 1}
-            style={{ "--phase": (hash(c.callsign) % 360) / 360, "--ping-delay": `${i * 0.7}s` } as CSSProperties}
+            style={{ "--phase": (hash(c.callsign) % 360) / 360 } as CSSProperties}
           >
             <span className="hh-standby-craft" data-agent={c.tone} data-idle={c.idle || undefined}>
               <span className="hh-standby-craft-mark"></span>
@@ -119,14 +131,14 @@ function Scope({ craft, full }: { craft: Craft[]; full: boolean }) {
   );
 }
 
-/** The open sky of the full scene: the Milky Way photograph, a sun glare with its streak, and drifting glints. */
+/** The open sky of the full scene: the Milky Way photograph, a sun glare with its streak, and bright glints. */
 function Space() {
   return (
     <div className="hh-standby-space" aria-hidden="true">
       <span className="hh-standby-photo"></span>
       <svg className="hh-standby-glints" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice" focusable="false">
-        {GLINTS.map(([x, y, r, twinkle], i) => (
-          <circle key={i} className="hh-standby-star" data-twinkle={twinkle || undefined} cx={x} cy={y} r={r} />
+        {GLINTS.map(([x, y, r], i) => (
+          <circle key={i} className="hh-standby-star" cx={x} cy={y} r={r} />
         ))}
       </svg>
       <span className="hh-standby-sun"></span>
@@ -163,7 +175,7 @@ function pickScene(not: SceneName | null): SceneName {
 
 /**
  * A random scene on arrival, then a transit to another random one after ROTATE_MS on each. `change` runs the same
- * transit to a chosen scene (the keys) and restarts the clock. Reduced motion swaps without the transit.
+ * transit to a chosen scene (the keys) and restarts the clock. Reduced motion, or a paused Standby, swaps without the transit.
  */
 function useScene(): { scene: SceneName; transit: SceneName | null; change: (next: SceneName) => void } {
   const [scene, setScene] = useState(() => pickScene(lastScene));
@@ -171,7 +183,7 @@ function useScene(): { scene: SceneName; transit: SceneName | null; change: (nex
   const timers = useRef<number[]>([]);
   const change = useCallback((next: SceneName) => {
     for (const t of timers.current) window.clearTimeout(t);
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (ambientPaused() || matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setTransit(null);
       setScene(next);
       return;
@@ -198,9 +210,7 @@ function OrbitScene({ loop, craft }: { loop: Loop; craft: Craft[] }) {
     <>
       <Space />
       <div className="hh-standby-stage">
-        <div className="hh-standby-drift">
-          <Scope craft={craft} full={true} />
-        </div>
+        <Scope craft={craft} full={true} />
       </div>
       <Hud label="Deep space track" detail={plural(craft.length + 1, "craft", "craft")} now={loop.now} />
       <Caption
@@ -217,7 +227,7 @@ function OrbitScene({ loop, craft }: { loop: Loop; craft: Craft[] }) {
 }
 
 /** The full Standby: one scene at a time behind the shell, with the letterbox, the credit and the transit over it. */
-function Stage({ loop, craft }: { loop: Loop; craft: Craft[] }) {
+function Stage({ loop, craft, paused }: { loop: Loop; craft: Craft[]; paused: boolean }) {
   const { scene, transit, change } = useScene();
   const shortcuts = useStore((s) => s.settings.shortcuts);
   // The scene a key steps from: the one arriving, while a transit runs.
@@ -236,7 +246,7 @@ function Stage({ loop, craft }: { loop: Loop; craft: Craft[] }) {
   }, [shortcuts, current, change]);
 
   return (
-    <section className="hh-standby" data-size="full" aria-labelledby="standby-h">
+    <section className="hh-standby" data-size="full" data-paused={paused || undefined} aria-labelledby="standby-h">
       {/* Distinct key spaces: the arriving scene and the transit carrying it share a name mid-transit. */}
       <div key={`scene-${scene}`} className="hh-standby-scene" data-scene={scene} data-leaving={(transit !== null && transit !== scene) || undefined}>
         {scene === "orbit" ? (
@@ -287,6 +297,7 @@ export function Standby({ compact }: { compact: boolean }) {
   const rounds = useStore((s) => s.rounds);
   const liveSince = useStore((s) => s.liveSince);
   const now = useNow();
+  const paused = useAmbientPaused();
 
   const onLoop = agents.filter((a) => a.liveness !== "gone");
   const live = onLoop.filter((a) => a.liveness === "live").length;
@@ -298,9 +309,9 @@ export function Standby({ compact }: { compact: boolean }) {
   );
   const loop: Loop = { agents, onLoop, live, quietSince, now };
 
-  if (!compact) return <Stage loop={loop} craft={craft} />;
+  if (!compact) return <Stage loop={loop} craft={craft} paused={paused} />;
   return (
-    <section className="hh-standby" data-size="compact" aria-labelledby="standby-h">
+    <section className="hh-standby" data-size="compact" data-paused={paused || undefined} aria-labelledby="standby-h">
       <Scope craft={craft} full={false} />
       <div className="hh-standby-copy">
         <h2 className="hh-heading-md" id="standby-h">
