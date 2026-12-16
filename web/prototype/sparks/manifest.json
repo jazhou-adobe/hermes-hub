@@ -1,0 +1,151 @@
+{
+  "variants": [
+    {
+      "id": "A",
+      "label": "A · Pages: list page, a page per Spark"
+    },
+    {
+      "id": "B",
+      "label": "B · Two panes: Spark list beside the open Spark"
+    },
+    {
+      "id": "C",
+      "label": "C · Board: status columns, Spark in a drawer"
+    }
+  ],
+  "pages": [
+    {
+      "id": "list",
+      "label": "Sparks",
+      "states": [
+        {
+          "id": "default",
+          "label": "8 Sparks across all statuses",
+          "targets": {
+            "A": "A/list/default.html",
+            "B": "B/list/default.html",
+            "C": "C/list/default.html"
+          }
+        },
+        {
+          "id": "empty",
+          "label": "First visit, nothing captured",
+          "targets": {
+            "A": "A/list/empty.html",
+            "B": "B/list/empty.html",
+            "C": "C/list/empty.html"
+          }
+        },
+        {
+          "id": "filtered",
+          "label": "Status filter on: Handed off",
+          "targets": {
+            "A": "A/list/filtered.html",
+            "B": "B/list/filtered.html",
+            "C": "C/list/filtered.html"
+          }
+        }
+      ]
+    },
+    {
+      "id": "capture",
+      "label": "Quick capture (i)",
+      "states": [
+        {
+          "id": "open",
+          "label": "Dialog over the Feed, title typed, project chosen",
+          "targets": {
+            "A": "A/capture/open.html",
+            "B": "B/capture/open.html",
+            "C": "C/capture/open.html"
+          }
+        }
+      ]
+    },
+    {
+      "id": "spark",
+      "label": "A Spark",
+      "states": [
+        {
+          "id": "captured",
+          "label": "Captured, no Handoff yet",
+          "targets": {
+            "A": "A/spark/captured.html",
+            "B": "B/spark/captured.html",
+            "C": "C/spark/captured.html"
+          }
+        },
+        {
+          "id": "editing",
+          "label": "Editing the note",
+          "targets": {
+            "A": "A/spark/editing.html",
+            "B": "B/spark/editing.html",
+            "C": "C/spark/editing.html"
+          }
+        },
+        {
+          "id": "handoff-menu",
+          "label": "Handoff menu open, copy previewed",
+          "targets": {
+            "A": "A/spark/handoff-menu.html",
+            "B": "B/spark/handoff-menu.html",
+            "C": "C/spark/handoff-menu.html"
+          }
+        },
+        {
+          "id": "handed-off",
+          "label": "Handed off: history, snapshot, toast",
+          "targets": {
+            "A": "A/spark/handed-off.html",
+            "B": "B/spark/handed-off.html",
+            "C": "C/spark/handed-off.html"
+          }
+        },
+        {
+          "id": "dropped",
+          "label": "Dropped: Restore, no Handoff menu",
+          "targets": {
+            "A": "A/spark/dropped.html",
+            "B": "B/spark/dropped.html",
+            "C": "C/spark/dropped.html"
+          }
+        }
+      ]
+    }
+  ],
+  "rubric": {
+    "scale": {
+      "min": 1,
+      "max": 5,
+      "labels": {
+        "1": "Poor",
+        "3": "OK",
+        "5": "Great"
+      }
+    },
+    "criteria": [
+      {
+        "id": "scan",
+        "label": "Scanning many Sparks",
+        "detail": "Find one among dozens by title, project and status"
+      },
+      {
+        "id": "capture",
+        "label": "Speed of capture",
+        "detail": "From a thought to a Captured Spark without leaving the page"
+      },
+      {
+        "id": "handoff",
+        "label": "Clarity of Handoff",
+        "detail": "What gets copied, for which agent, and what was recorded"
+      },
+      {
+        "id": "fit",
+        "label": "Fit with the Command Center",
+        "detail": "Feels like the Feed, Answered log and Agents"
+      }
+    ]
+  },
+  "recommended": "B"
+}

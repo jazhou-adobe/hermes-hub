@@ -1,0 +1,113 @@
+/*
+ * PROTOTYPE glue for the Sparks preview screens (issue #76). Throwaway: not part of the Command Center stylesheet.
+ * Every look comes from the design system (web/src/app.css → .hh-*); each rule below fills one layout gap the system
+ * has no class for, with semantic tokens only. Nothing here adds a colour, a size or a new visual language.
+ */
+
+/* Glue: a head row with the title at the start and its tools (the Handoff menu) at the end. The system has this only as
+   .hh-strip-bay-head / .hh-feed-index-head, which belong to the bay and the Feed index. */
+.proto-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--hh-space-2) var(--hh-space-4);
+}
+
+.proto-head > * {
+  margin: 0;
+}
+
+/* Glue: inline capture (field, optional project, button) on one line; the button sits on the fields' baseline, not their
+   centre, because each field carries a label above its control. */
+.proto-capture-row {
+  align-items: end;
+}
+
+.proto-capture-row > .proto-grow {
+  flex: 1 1 0;
+  min-width: calc(var(--hh-overlay-popover-width) / 2);
+}
+
+/* Glue: a select or short field that should not stretch across a full-width page (the system's .hh-select is width 100%). */
+.proto-field-inline {
+  max-width: var(--hh-overlay-popover-width);
+}
+
+/* Glue: the Handoff menu's drop-down holds the .hh-menu and, under it, a preview of the copied text. .hh-menu positions
+   itself; inside this wrapper it flows, and the wrapper takes its place under the button. */
+.proto-handoff-drop {
+  position: absolute;
+  top: calc(100% + var(--hh-space-1));
+  inset-inline-start: 0;
+  z-index: var(--hh-layer-dropdown);
+  display: grid;
+  justify-items: start;
+  gap: var(--hh-space-1);
+}
+
+.proto-handoff-drop[data-align='end'] {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+  justify-items: end;
+}
+
+.proto-handoff-drop > .hh-menu {
+  position: static;
+}
+
+.proto-handoff-drop .hh-divider {
+  margin-block: var(--hh-space-1);
+}
+
+/* Glue: the preview popover is wide enough for a heredoc command; narrow (in the Board's drawer) it keeps the popover width. */
+.proto-handoff-drop > .hh-popover {
+  width: min(calc(100vw - var(--hh-space-8)), var(--hh-overlay-dialog-width));
+}
+
+.proto-handoff-drop[data-size='narrow'] > .hh-popover {
+  width: var(--hh-overlay-popover-width);
+}
+
+/* Glue: the drawer's own scroll box would clip the open drop-down; while it is open the drawer lets it overflow. A build
+   would put the drop-down in the top layer (popover API) instead. */
+.hh-drawer:has(.proto-handoff-drop) {
+  overflow: visible;
+}
+
+/* Glue: copied text (command or markdown) wraps instead of scrolling, so the whole Handoff is readable at a glance. */
+.proto-copy-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Glue: Spark page (variant A): the note beside a narrow details column from 64rem, like a panel beside its facts. */
+.proto-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hh-density-gap);
+  align-items: start;
+}
+
+@media (min-width: 64rem) {
+  .proto-detail {
+    grid-template-columns: minmax(0, 1fr) var(--hh-overlay-popover-width);
+  }
+
+  /* Glue: the Board (variant C) keeps its three status columns side by side, also beside the drawer; .hh-lanes would
+     auto-fill and wrap the third column under the first two. */
+  .proto-board {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Glue: a selected Spark card on the Board shows the ring, like a selected strip in Lanes (.hh-strip[data-selected]);
+   the card's button also reads "In the drawer", so selection is not the ring alone. */
+.proto-card[data-selected='true'] {
+  outline: var(--hh-focus-ring-width) solid var(--hh-ring);
+  outline-offset: var(--hh-focus-ring-offset);
+}
+
+.proto-card > * {
+  margin: 0;
+}
