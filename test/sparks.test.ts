@@ -344,7 +344,7 @@ describe("Sparks: delete (Engine)", () => {
     expect(refusal(() => engine.spark(spark.id)).code).toBe("spark_not_found");
     expect(db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM spark_handoffs WHERE spark_id = ?").get(spark.id)!.n).toBe(0);
     expect(ftsHits(db, "heatmap")).toEqual([keep.id]);
-    expect(engine.sparkList()).toEqual({ sparks: [expect.objectContaining({ id: keep.id })], counts: { captured: 1, handed_off: 0, dropped: 0 } });
+    expect(engine.sparkList()).toEqual({ sparks: [expect.objectContaining({ id: keep.id })], counts: { captured: 1, handed_off: 0, dropped: 0 }, projects: [null] });
     expect(refusal(() => engine.deleteSpark(spark.id)).code).toBe("spark_not_found");
   });
 });
@@ -458,6 +458,86 @@ function freePort(): number {
 }
 
 const servers: Server<undefined>[] = [];
+describe("Sparks: list filters and search (Engine)", () => {
+  /** Four Sparks a minute apart: Captured (Hub), Handed off (Naplango), Dropped (no project), Captured (no project, newest). */
+  function seeded() {
+    const { engine, clock, db } = newEngine();
+    const add = (title: string, note: string, project?: string) => {
+      const s = engine.captureSpark({ title, note, ...(project ? { project } : {}) }, PROJECTS);
+      clock.advance(60);
+      return s.id;
+    };
+    const feed = add("Group Feed Rounds by project", "One section per project", HUB);
+    const offline = add("Offline mode for practice tests", "Cache the next 3 tests", NAPLANGO);
+    handOff(db, offline, "2026-12-16T09:05:00.000Z");
+    const garmin = add("Garmin import", "Pull runs from the watch");
+    engine.setSparkStatus(garmin, { to: "dropped" });
+    const heatmap = add("Weekly mileage heatmap", "Colour by effort, like the Garmin app");
+    return { engine, ids: { feed, offline, garmin, heatmap } };
+  }
+  const ids = (list: { sparks: { id: string }[] }) => list.sparks.map((s) => s.id);
+
+  test("by default Dropped is hidden, newest captured first; counts and projects cover every Spark", () => {
+    const { engine, ids: s } = seeded();
+    const list = engine.sparkList();
+    expect(ids(list)).toEqual([s.heatmap, s.offline, s.feed]);
+    expect(list.counts).toEqual({ captured: 2, handed_off: 1, dropped: 1 });
+    expect(list.projects).toEqual([HUB, NAPLANGO, null]);
+  });
+
+  test("each filter alone: status (repeatable), project, no project, search", () => {
+    const { engine, ids: s } = seeded();
+    expect(ids(engine.sparkList({ status: ["dropped"] }))).toEqual([s.garmin]);
+    expect(ids(engine.sparkList({ status: ["captured", "dropped"] }))).toEqual([s.heatmap, s.garmin, s.feed]);
+    expect(ids(engine.sparkList({ status: [] }))).toEqual([]);
+    expect(ids(engine.sparkList({ project: NAPLANGO }))).toEqual([s.offline]);
+    expect(ids(engine.sparkList({ project: null }))).toEqual([s.heatmap]);
+    expect(ids(engine.sparkList({ q: "offline" }))).toEqual([s.offline]);
+  });
+
+  test("filters combine by AND", () => {
+    const { engine, ids: s } = seeded();
+    const all = ["captured", "handed_off", "dropped"] as const;
+    expect(ids(engine.sparkList({ status: [...all], project: null }))).toEqual([s.heatmap, s.garmin]);
+    expect(ids(engine.sparkList({ status: [...all], q: "garmin" }))).toEqual([s.heatmap, s.garmin]);
+    expect(ids(engine.sparkList({ q: "garmin" }))).toEqual([s.heatmap]);
+    expect(ids(engine.sparkList({ status: [...all], project: null, q: "watch" }))).toEqual([s.garmin]);
+    expect(ids(engine.sparkList({ project: HUB, q: "garmin" }))).toEqual([]);
+  });
+
+  test("search hits the title and the note, marking the words, by prefix", () => {
+    const { engine, ids: s } = seeded();
+    const title = engine.sparkList({ q: "week" }).sparks;
+    expect(title.map((x) => [x.id, x.title_marked, x.snippet])).toEqual([[s.heatmap, "<mark>Weekly</mark> mileage heatmap", undefined]]);
+    const note = engine.sparkList({ q: "cache tests" }).sparks;
+    expect(note.map((x) => x.id)).toEqual([s.offline]);
+    expect(note[0]!.title_marked).toBe("Offline mode for practice <mark>tests</mark>");
+    expect(note[0]!.snippet).toBe("<mark>Cache</mark> the next 3 <mark>tests</mark>");
+    expect(engine.sparkList().sparks[0]).not.toHaveProperty("title_marked");
+  });
+
+  test("FTS syntax in the query is searched as words, never an error", () => {
+    const { engine } = newEngine();
+    const odd = engine.captureSpark({ title: 'Say "hi" (NEAR) to AND/OR users*', note: "col:umn ^start -minus" }, PROJECTS);
+    for (const q of ['"', '"hi', "(NEAR", "AND", "OR", "NOT", "*", "users*", "col:umn", "^start", "-minus", "a)b(", "NEAR(x y)", "  "]) {
+      expect(() => engine.sparkList({ q })).not.toThrow();
+    }
+    expect(engine.sparkList({ q: '"hi"' }).sparks.map((x) => x.id)).toEqual([odd.id]);
+    expect(engine.sparkList({ q: "col:umn" }).sparks.map((x) => x.id)).toEqual([odd.id]);
+    expect(engine.sparkList({ q: "  " }).sparks.map((x) => x.id)).toEqual([odd.id]);
+  });
+
+  test("search keeps in step with edits and delete", () => {
+    const { engine, ids: s } = seeded();
+    engine.editSpark(s.feed, { note: "Sections, collapsible" }, PROJECTS);
+    expect(ids(engine.sparkList({ q: "collapsible" }))).toEqual([s.feed]);
+    expect(ids(engine.sparkList({ q: "section" }))).toEqual([s.feed]);
+    expect(ids(engine.sparkList({ q: "one" }))).toEqual([]);
+    engine.deleteSpark(s.garmin);
+    expect(ids(engine.sparkList({ status: ["dropped"], q: "watch" }))).toEqual([]);
+  });
+});
+
 const dirs: string[] = [];
 const previousHome = process.env.HERMES_HUB_HOME;
 const aborts: AbortController[] = [];
@@ -524,6 +604,28 @@ async function sparkEvents(url: string): Promise<{ take: (n: number) => Promise<
 }
 
 describe("Sparks: /cc/sparks", () => {
+  test("GET takes status (repeated), project (none = no project) and q; bad FTS syntax is a 200", async () => {
+    const url = await up();
+    const a = await (await capture(url, { title: "Offline mode", note: "Cache tests", project: NAPLANGO })).json();
+    const b = await (await capture(url, { title: "Garmin import" })).json();
+    await post(url, `/cc/sparks/${b.id}/status`, { to: "dropped" });
+    const list = async (qs: string) => {
+      const res = await fetch(`${url}/cc/sparks${qs}`);
+      expect(res.status).toBe(200);
+      return (await res.json()).sparks.map((s: { id: string }) => s.id);
+    };
+    expect(await list("")).toEqual([a.id]);
+    expect(await list("?status=dropped")).toEqual([b.id]);
+    expect(await list("?status=captured&status=dropped")).toEqual([b.id, a.id]);
+    expect(await list("?status=dropped&status=captured&project=none")).toEqual([b.id]);
+    expect(await list(`?project=${encodeURIComponent(NAPLANGO)}`)).toEqual([a.id]);
+    expect(await list("?q=cache")).toEqual([a.id]);
+    expect(await list(`?q=${encodeURIComponent('"(NEAR AND* col:')}`)).toEqual([]);
+    const marked = await (await fetch(`${url}/cc/sparks?q=offline`)).json();
+    expect(marked.sparks[0].title_marked).toBe("<mark>Offline</mark> mode");
+    expect(marked.counts).toEqual({ captured: 1, handed_off: 0, dropped: 1 });
+    expect(marked.projects).toEqual([NAPLANGO, null]);
+  });
   test("POST captures and returns the Spark; GET lists it with counts; GET by id returns it with its Handoffs", async () => {
     const url = await up();
     const res = await capture(url, { title: "Offline mode for practice tests", note: "Cache the next 3 tests", project: NAPLANGO });

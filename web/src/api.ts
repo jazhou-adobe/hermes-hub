@@ -10,6 +10,7 @@ import type {
   ReviewViewerView,
   RoundDetail,
   SparkHandoffResult,
+  SparkFilter,
   SparkList,
   SparkView,
   StorageInfo,
@@ -124,8 +125,19 @@ export async function saveCommentDrafts(id: string, drafts: CommentDraftsDoc): P
   if (!res.ok) throw new Error(await problemDetail(res));
 }
 
-/** Sparks (sparks spec): the list, newest captured first, with the counts per status. */
-export const sparkList = (): Promise<SparkList> => getJson("/cc/sparks");
+/** `GET /cc/sparks` query params: `status` repeated (an empty one when none is on), `project=none` for no project. */
+export function sparkQuery(filter: SparkFilter): URLSearchParams {
+  const p = new URLSearchParams();
+  if (filter.status !== undefined) {
+    if (filter.status.length === 0) p.append("status", "");
+    for (const s of filter.status) p.append("status", s);
+  }
+  if (filter.project !== undefined) p.set("project", filter.project ?? "none");
+  if (filter.q !== undefined) p.set("q", filter.q);
+  return p;
+}
+/** Sparks (sparks spec): the matching Sparks, newest captured first, with the counts per status and the projects in use. */
+export const sparkList = (filter: SparkFilter = {}): Promise<SparkList> => getJson(withQuery("/cc/sparks", sparkQuery(filter)));
 /** One Spark with its Handoffs; null when this Hub has no such Spark. */
 export async function sparkView(id: string): Promise<SparkView | null> {
   const res = await fetch(`/cc/sparks/${encodeURIComponent(id)}`);

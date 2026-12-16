@@ -8,7 +8,7 @@ import { Icon } from "../icons.tsx";
 import { linkClick } from "../router.ts";
 import { entryMarkdown, formatSetter, OUTCOME_WORDS, revisionLines } from "./markdown.ts";
 
-const SEARCH_DEBOUNCE_MS = 300;
+export const SEARCH_DEBOUNCE_MS = 300;
 const PAGE_SIZE = 50;
 const OUTCOMES: Outcome[] = ["answered", "dismissed", "redirected", "expired", "cancelled"];
 const TYPES: [LogType, string][] = [
@@ -82,7 +82,7 @@ function dayHeading(day: string): string {
 }
 
 /** Renders a `snippet()` result (plain text with our own `<mark>` delimiters) as React nodes, never as HTML. */
-function renderSnippet(snippet: string): ReactNode {
+export function renderSnippet(snippet: string): ReactNode {
   let marking = false;
   return snippet.split(/(<mark>|<\/mark>)/).map((part, i) => {
     if (part === "<mark>" || part === "</mark>") {

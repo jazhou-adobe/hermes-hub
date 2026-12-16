@@ -1,23 +1,108 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
-import { captureSpark } from "../api.ts";
-import { dayTime, plural } from "../format.ts";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { SparkFilter, SparkList, SparkStatus } from "../../../src/hub/engine.ts";
+import { captureSpark, sparkList, sparkQuery } from "../api.ts";
+import { dayTime, hhmm, plural } from "../format.ts";
 import { Icon } from "../icons.tsx";
+import { renderSnippet, SEARCH_DEBOUNCE_MS } from "../log/Log.tsx";
 import { linkClick } from "../router.ts";
 import { announce, refreshSparks, sparkCaptured, useStore } from "../store.ts";
-import { handoffFormWord, projectFolder, SparkStatusBadge } from "./status.tsx";
+import { handoffFormWord, projectFolder, SparkStatusBadge, sparkStatusWord } from "./status.tsx";
 
-/** The Sparks list at /sparks (sparks spec, layout A · Pages): capture at the top, every Spark newest captured first. */
+const STATUSES: SparkStatus[] = ["captured", "handed_off", "dropped"];
+/** Dropped is off until the Human turns it on (sparks spec: Filter tray). */
+const DEFAULT_STATUSES: SparkStatus[] = ["captured", "handed_off"];
+
+/** The filters as the URL holds them (`?status=…&project=…&q=…`, the Hub's own params); defaults are left out. */
+interface Filters {
+  status: SparkStatus[];
+  /** undefined = every project; null = No project. */
+  project: string | null | undefined;
+  q: string;
+}
+
+function readFilters(search: string): Filters {
+  const p = new URLSearchParams(search);
+  const project = p.get("project");
+  return {
+    status: p.has("status") ? STATUSES.filter((s) => p.getAll("status").includes(s)) : DEFAULT_STATUSES,
+    project: project === null || project === "" ? undefined : project === "none" ? null : project,
+    q: p.get("q") ?? "",
+  };
+}
+
+const isDefaultStatus = (status: SparkStatus[]) => status.length === DEFAULT_STATUSES.length && DEFAULT_STATUSES.every((s) => status.includes(s));
+
+/** The Hub filter for these filters: the default statuses and an empty search are left out. */
+function hubFilter({ status, project, q }: Filters): SparkFilter {
+  const f: SparkFilter = {};
+  if (!isDefaultStatus(status)) f.status = status;
+  if (project !== undefined) f.project = project;
+  if (q.trim()) f.q = q.trim();
+  return f;
+}
+
+/** The Sparks list at /sparks (sparks spec, layout A · Pages): capture at the top, the filter tray, the matching Sparks newest captured first. */
 export function Sparks() {
-  const list = useStore((s) => s.sparks);
+  const all = useStore((s) => s.sparks);
+  const connection = useStore((s) => s.connection);
+  const lastUpdate = useStore((s) => s.lastUpdate);
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const field = useRef<HTMLInputElement>(null);
-  const empty = list !== null && list.sparks.length === 0;
+  const [initial] = useState(() => readFilters(location.search));
+  const [status, setStatus] = useState(initial.status);
+  const [project, setProject] = useState(initial.project);
+  const [searchInput, setSearchInput] = useState(initial.q);
+  const [q, setQ] = useState(initial.q.trim());
+  const [list, setList] = useState<SparkList | null>(null);
+  const total = all === null ? null : all.counts.captured + all.counts.handed_off + all.counts.dropped;
+  const empty = total === 0;
 
   useEffect(() => {
     void refreshSparks();
   }, []);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setQ(searchInput.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  const filter = useMemo(() => hubFilter({ status, project, q }), [status, project, q]);
+  const hasFilters = filter.status !== undefined || filter.project !== undefined || filter.q !== undefined;
+
+  // The URL holds the filters, so reload and Back from a Spark page keep them.
+  useEffect(() => {
+    const qs = sparkQuery(filter).toString();
+    history.replaceState(history.state, "", `${location.pathname}${qs ? `?${qs}` : ""}`);
+  }, [filter]);
+
+  // Refetch on each filter change, and whenever the Sparks change (the store's list is refreshed on every `spark` event).
+  useEffect(() => {
+    if (all === null) return;
+    let cancelled = false;
+    sparkList(filter)
+      .then((res) => {
+        if (!cancelled) setList(res);
+      })
+      .catch(() => {
+        // Offline: keep what is shown; the banner says it is stale.
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filter, all]);
+
+  function toggleStatus(s: SparkStatus) {
+    setStatus((on) => (on.includes(s) ? on.filter((x) => x !== s) : STATUSES.filter((x) => x === s || on.includes(x))));
+  }
+
+  function clearFilters() {
+    setStatus(DEFAULT_STATUSES);
+    setProject(undefined);
+    setSearchInput("");
+    setQ("");
+  }
 
   // Empty: the capture field takes focus, the one thing to do here.
   useEffect(() => {
@@ -53,9 +138,18 @@ export function Sparks() {
           Sparks
         </h1>
         <span className="hh-mono" role="status">
-          {list === null ? "Loading…" : `${plural(list.sparks.length, "Spark")} · ${list.counts.captured} Captured · newest captured first`}
+          {all === null || total === null ? "Loading…" : `${plural(total, "Spark")} · ${all.counts.captured} Captured · newest captured first`}
         </span>
       </div>
+      {connection === "offline" ? (
+        <div className="hh-alert" data-tone="destructive" role="alert">
+          <span className="hh-badge" data-tone="destructive">
+            <Icon name="x" /> Offline
+          </span>
+          <strong>Sparks may be stale</strong>
+          <div className="hh-body-sm">{lastUpdate ? `Last update ${hhmm(lastUpdate)}. ` : ""}Capture and edits are refused until the Hub is reachable.</div>
+        </div>
+      ) : null}
       <form className="hh-card hh-stack" aria-label="Capture a Spark" onSubmit={(e) => void capture(e)}>
         <div className="hh-row hh-spark-inline-form">
           <div className="hh-field hh-spark-inline-field">
@@ -86,12 +180,12 @@ export function Sparks() {
           </p>
         ) : null}
       </form>
-      {list === null ? (
+      {all === null || (list === null && !empty) ? (
         <div aria-busy="true" className="hh-stack">
           <span className="hh-skeleton"></span>
           <span className="hh-skeleton"></span>
         </div>
-      ) : empty ? (
+      ) : empty || list === null ? (
         <div className="hh-empty-state">
           <h2 className="hh-heading-md">No Sparks yet.</h2>
           <p className="hh-body-sm hh-measure">
@@ -100,53 +194,140 @@ export function Sparks() {
           </p>
         </div>
       ) : (
-        <div className="hh-table-wrap" data-density="compact" role="region" tabIndex={0} aria-label="Sparks, newest captured first">
-          <table className="hh-table">
-            <caption className="hh-visually-hidden">Sparks, newest captured first</caption>
-            <thead>
-              <tr>
-                <th scope="col">Spark</th>
-                <th scope="col">Project</th>
-                <th scope="col">Status</th>
-                <th scope="col">Last Handoff</th>
-                <th scope="col">Captured</th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.sparks.map((s) => {
-                const to = `/sparks/${encodeURIComponent(s.id)}`;
+        <>
+          <div className="hh-tray hh-filter-tray" data-density="compact">
+            <div className="hh-field">
+              <label className="hh-label" htmlFor="sparks-search">
+                Search
+              </label>
+              <input
+                id="sparks-search"
+                className="hh-input"
+                type="search"
+                placeholder="Titles and notes"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+              />
+            </div>
+            <div role="group" aria-labelledby="f-status" className="hh-row">
+              <span className="hh-label" id="f-status">
+                Status
+              </span>
+              {STATUSES.map((s) => {
+                const on = status.includes(s);
                 return (
-                  <tr key={s.id} data-spark={s.id}>
-                    <td>
-                      <a className="hh-link" href={to} onClick={linkClick(to)}>
-                        {s.title}
-                      </a>
-                    </td>
-                    <td className="hh-mono-sm" title={s.project ?? undefined}>
-                      {projectFolder(s.project)}
-                    </td>
-                    <td>
-                      <SparkStatusBadge status={s.status} />
-                    </td>
-                    <td>
-                      {s.last_handoff ? (
-                        <span className="hh-mono-sm">
-                          {handoffFormWord(s.last_handoff)} ·{" "}
-                          <time dateTime={s.last_handoff.at}>{new Date(s.last_handoff.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time>
-                        </span>
-                      ) : (
-                        <span className="hh-body-sm">No Handoff yet</span>
-                      )}
-                    </td>
-                    <td className="hh-mono">
-                      <time dateTime={s.captured_at}>{dayTime(s.captured_at)}</time>
-                    </td>
-                  </tr>
+                  <button key={s} type="button" className="hh-chip" aria-pressed={on} onClick={() => toggleStatus(s)}>
+                    {on ? <Icon name="check" /> : null} {sparkStatusWord(s)} <span className="hh-mono-sm">· {list.counts[s]}</span>
+                  </button>
                 );
               })}
-            </tbody>
-          </table>
-        </div>
+            </div>
+            {list.projects.length > 0 ? (
+              <div role="group" aria-labelledby="f-project" className="hh-row">
+                <span className="hh-label" id="f-project">
+                  Project
+                </span>
+                {list.projects.map((p) => {
+                  const on = project === p;
+                  return (
+                    <button
+                      key={p ?? "none"}
+                      type="button"
+                      className="hh-chip"
+                      aria-pressed={on}
+                      title={p ?? undefined}
+                      onClick={() => setProject(on ? undefined : p)}
+                    >
+                      {on ? <Icon name="check" /> : null} {projectFolder(p)}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : null}
+            <div className="hh-filter-tray-actions">
+              <span className="hh-mono-sm" role="status">
+                {list.sparks.length ? `Showing ${list.sparks.length} of ${total}` : hasFilters ? "No Sparks match · Clear filters" : "No Sparks match"}
+              </span>
+              {hasFilters ? (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <button type="button" className="hh-button" data-variant="ghost" data-size="sm" onClick={clearFilters}>
+                    <Icon name="x" /> Clear filters
+                  </button>
+                </>
+              ) : null}
+            </div>
+          </div>
+          {list.sparks.length === 0 ? (
+            <div className="hh-empty-state">
+              <h2 className="hh-heading-md">No Sparks match</h2>
+              {hasFilters ? (
+                <>
+                  <p className="hh-body-sm hh-measure">No Spark has every status, project and word you chose.</p>
+                  <button type="button" className="hh-button" data-size="sm" onClick={clearFilters}>
+                    <Icon name="x" /> Clear filters
+                  </button>
+                </>
+              ) : (
+                <p className="hh-body-sm hh-measure">Every Spark is Dropped. Turn on the Dropped chip to see them.</p>
+              )}
+            </div>
+          ) : (
+            <div className="hh-table-wrap" data-density="compact" role="region" tabIndex={0} aria-label="Sparks, newest captured first">
+              <table className="hh-table">
+                <caption className="hh-visually-hidden">Sparks, newest captured first</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Spark</th>
+                    <th scope="col">Project</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Last Handoff</th>
+                    <th scope="col">Captured</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.sparks.map((s) => {
+                    const to = `/sparks/${encodeURIComponent(s.id)}`;
+                    return (
+                      <tr key={s.id} data-spark={s.id}>
+                        <td>
+                          <a className="hh-link" href={to} onClick={linkClick(to)}>
+                            {s.title_marked ? renderSnippet(s.title_marked) : s.title}
+                          </a>
+                          {s.snippet ? (
+                            <>
+                              <br />
+                              <span className="hh-body-sm">{renderSnippet(s.snippet)}</span>
+                            </>
+                          ) : null}
+                        </td>
+                        <td className="hh-mono-sm" title={s.project ?? undefined}>
+                          {projectFolder(s.project)}
+                        </td>
+                        <td>
+                          <SparkStatusBadge status={s.status} />
+                        </td>
+                        <td>
+                          {s.last_handoff ? (
+                            <span className="hh-mono-sm">
+                              {handoffFormWord(s.last_handoff)} ·{" "}
+                              <time dateTime={s.last_handoff.at}>{new Date(s.last_handoff.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time>
+                            </span>
+                          ) : (
+                            <span className="hh-body-sm">No Handoff yet</span>
+                          )}
+                        </td>
+                        <td className="hh-mono">
+                          <time dateTime={s.captured_at}>{dayTime(s.captured_at)}</time>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

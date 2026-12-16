@@ -8,7 +8,7 @@ import { hostAllowed, isLoopback, type RemoteAuth } from "./auth.ts";
 import { fileProjects, isProjectRecord } from "../cli/skill.ts";
 import type { AnyAnswer, Outcome } from "../schema/types.ts";
 import { withStorageShim } from "./contents.ts";
-import type { Engine, HubEvent, LogFilter } from "./engine.ts";
+import { SPARK_STATUSES, type Engine, type HubEvent, type LogFilter, type SparkFilter } from "./engine.ts";
 import { noopLogger, type Logger } from "./log.ts";
 import type { Notifier } from "./notify.ts";
 import { Previews } from "./preview.ts";
@@ -155,6 +155,18 @@ async function buildCommandCenter(): Promise<{ index: BuildArtifact; assets: Map
 const OUTCOMES: Record<Outcome, true> = { answered: true, dismissed: true, redirected: true, expired: true, cancelled: true };
 function isOutcome(v: string): v is Outcome {
   return v in OUTCOMES;
+}
+
+/** `GET /cc/sparks?status=&project=&q=`: `status` may repeat (unknown values are ignored); `project=none` is no project. */
+function parseSparkFilter(url: URL): SparkFilter {
+  const p = url.searchParams;
+  const filter: SparkFilter = {};
+  if (p.has("status")) filter.status = SPARK_STATUSES.filter((s) => p.getAll("status").includes(s));
+  const project = p.get("project");
+  if (project !== null && project !== "") filter.project = project === "none" ? null : project;
+  const q = p.get("q");
+  if (q !== null && q.trim() !== "") filter.q = q;
+  return filter;
 }
 
 /** Reads the answered log's filter chips and search box from query params (answered-log spec). */
@@ -447,7 +459,7 @@ export async function startServer(
       },
       // Sparks (sparks spec): the Human's own ideas, only ever read and written from the Command Center.
       "/cc/sparks": {
-        GET: handle(() => Response.json(engine.sparkList())),
+        GET: handle((req) => Response.json(engine.sparkList(parseSparkFilter(new URL(req.url))))),
         POST: handle(async (req) => {
           const body = await jsonBody(req, "invalid_spark");
           const roots = (await fileProjects().list()).map((p) => p.root);

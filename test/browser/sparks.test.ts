@@ -694,4 +694,58 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
     },
     30_000,
   );
+  test(
+    "list filters: Dropped hidden by default, the Dropped chip shows it, search marks matches, the URL keeps the filters, Clear filters",
+    async () => {
+      const kept = await captured({ title: "Zebra crossing filter", note: "Stripes for every quokka on the page", project: PROJECT });
+      const gone = await captured({ title: "Quokka dashboard" });
+      expect((await fetch(`${url}/cc/sparks/${gone.id}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: "dropped" }) })).status).toBe(200);
+      const page = await browser!.newPage();
+      try {
+        await page.setViewport({ width: 1440, height: 900 });
+        await page.goto(`${url}/sparks`, { waitUntil: "load" });
+        await page.waitForSelector(`tr[data-spark="${kept.id}"]`);
+        const dropped = "xpath/.//*[@role='group' and @aria-labelledby='f-status']/button[contains(., 'Dropped')]";
+        expect(await page.$(`tr[data-spark="${gone.id}"]`)).toBeNull();
+        expect(await (await page.waitForSelector(dropped))!.evaluate((b) => b.getAttribute("aria-pressed"))).toBe("false");
+
+        await (await page.waitForSelector(dropped))!.click();
+        await page.waitForSelector(`tr[data-spark="${gone.id}"]`);
+        expect(new URL(page.url()).searchParams.getAll("status")).toEqual(["captured", "handed_off", "dropped"]);
+
+        await page.type("#sparks-search", "quokka");
+        await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-spark]").length === 2);
+        expect(await page.$$eval("tbody tr[data-spark] mark.hh-match", (ms) => ms.map((m) => m.textContent))).toEqual(["Quokka", "quokka"]);
+        expect(await page.$eval(".hh-filter-tray-actions [role=status]", (el) => el.textContent)).toMatch(/^Showing 2 of \d+$/);
+        expect(new URL(page.url()).searchParams.get("q")).toBe("quokka");
+        expect(await axe(page)).toEqual([]);
+
+        // Reload and Back from a Spark page keep the filters.
+        await page.reload({ waitUntil: "load" });
+        await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-spark] mark.hh-match").length === 2);
+        expect(await page.$eval("#sparks-search", (el) => (el as HTMLInputElement).value)).toBe("quokka");
+        await page.click(`tr[data-spark="${kept.id}"] a`);
+        await page.waitForFunction(() => location.pathname.startsWith("/sparks/sp_"));
+        await page.goBack();
+        await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-spark] mark.hh-match").length === 2);
+        expect(await (await page.waitForSelector(dropped))!.evaluate((b) => b.getAttribute("aria-pressed"))).toBe("true");
+
+        // Filtered empty, distinct from No Sparks yet, and Clear filters back to the default.
+        await page.click("#sparks-search", { count: 3 });
+        await page.type("#sparks-search", '"(NEAR nomatch*');
+        await page.waitForFunction(() => document.body.textContent!.includes("No Sparks match"));
+        expect(await page.$eval(".hh-filter-tray-actions [role=status]", (el) => el.textContent)).toBe("No Sparks match · Clear filters");
+        expect(await page.evaluate(() => document.body.textContent!.includes("No Sparks yet."))).toBe(false);
+        expect(await axe(page)).toEqual([]);
+        await page.click(".hh-empty-state button");
+        await page.waitForSelector(`tr[data-spark="${kept.id}"]`);
+        expect(await page.$(`tr[data-spark="${gone.id}"]`)).toBeNull();
+        expect(await page.$eval("#sparks-search", (el) => (el as HTMLInputElement).value)).toBe("");
+        await page.waitForFunction(() => location.search === "");
+      } finally {
+        await page.close();
+      }
+    },
+    60_000,
+  );
 });

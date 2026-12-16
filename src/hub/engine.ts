@@ -379,6 +379,32 @@ export interface SparkView extends SparkRow {
 /** A row of `GET /cc/sparks`: the Spark and its last Handoff, if any. */
 export interface SparkListEntry extends SparkRow {
   last_handoff: Pick<SparkHandoff, "at" | "form" | "agent"> | null;
+  /** On a search: the title with our own `<mark>` delimiters around the matched words. */
+  title_marked?: string;
+  /** On a search whose words hit the note: an excerpt of it with `<mark>` delimiters. */
+  snippet?: string;
+}
+
+/** `GET /cc/sparks?status=&project=&q=` (sparks spec: List). */
+export interface SparkFilter {
+  /** The statuses shown; omitted = Captured and Handed off (Dropped off by default). */
+  status?: SparkStatus[];
+  /** A project root, or null for Sparks with no project (`project=none`). */
+  project?: string | null;
+  /** Free text over titles and notes (`sparks_fts`). */
+  q?: string;
+}
+
+export const SPARK_STATUSES: readonly SparkStatus[] = ["captured", "handed_off", "dropped"];
+export const DEFAULT_SPARK_STATUSES: readonly SparkStatus[] = ["captured", "handed_off"];
+
+/**
+ * A search box's text as an FTS5 query that can never be a syntax error: each word becomes a quoted
+ * prefix phrase (quotes doubled), all of them required. Null when there are no words.
+ */
+export function ftsWords(q: string): string | null {
+  const words = q.split(/\s+/).filter(Boolean);
+  return words.length ? words.map((w) => `"${w.replaceAll('"', '""')}"*`).join(" ") : null;
 }
 
 /** `POST /cc/sparks/<id>/handoffs`: the Handoff recorded, the markdown it copies, and the Spark after it. */
@@ -388,10 +414,12 @@ export interface SparkHandoffResult {
   spark: SparkView;
 }
 
-/** `GET /cc/sparks`: newest captured first, with the count of Sparks per status. */
+/** `GET /cc/sparks`: the matching Sparks newest captured first; counts and projects cover every Spark. */
 export interface SparkList {
   sparks: SparkListEntry[];
   counts: Record<SparkStatus, number>;
+  /** The projects in use, by root; null last when some Spark has no project. */
+  projects: (string | null)[];
 }
 
 const SPARK_TITLE_MAX = 200;
@@ -1399,22 +1427,49 @@ export class Engine {
     return row;
   }
 
-  /** `GET /cc/sparks`: every Spark, newest captured first, with its last Handoff and the counts per status. */
-  sparkList(): SparkList {
+  /**
+   * `GET /cc/sparks`: the Sparks matching every filter, newest captured first, each with its last Handoff
+   * (and its marked title and note excerpt on a search); the counts per status and the projects in use cover all Sparks.
+   */
+  sparkList(filter: SparkFilter = {}): SparkList {
+    const statuses = filter.status ?? DEFAULT_SPARK_STATUSES;
+    const clauses = [`s.status IN (${statuses.map(() => "?").join(", ") || "NULL"})`];
+    const params: string[] = [...statuses];
+    if (filter.project === null) clauses.push("s.project IS NULL");
+    else if (filter.project !== undefined) {
+      clauses.push("s.project = ?");
+      params.push(filter.project);
+    }
+    const match = filter.q === undefined ? null : ftsWords(filter.q);
+    if (match !== null) {
+      clauses.push("sparks_fts MATCH ?");
+      params.push(match);
+    }
+    type Row = SparkRow & { h_at: string | null; h_form: SparkHandoff["form"] | null; h_agent: SparkHandoff["agent"]; title_marked: string | null; snippet: string | null };
     const rows = this.db
-      .query<SparkRow & { h_at: string | null; h_form: SparkHandoff["form"] | null; h_agent: SparkHandoff["agent"] }, []>(
-        `SELECT s.*, h.at AS h_at, h.form AS h_form, h.agent AS h_agent
+      .query<Row, string[]>(
+        `SELECT s.*, h.at AS h_at, h.form AS h_form, h.agent AS h_agent,
+                ${match !== null ? "highlight(sparks_fts, 1, '<mark>', '</mark>') AS title_marked, snippet(sparks_fts, 2, '<mark>', '</mark>', '…', 16) AS snippet" : "NULL AS title_marked, NULL AS snippet"}
          FROM sparks s
+         ${match !== null ? "JOIN sparks_fts ON sparks_fts.spark_id = s.id" : ""}
          LEFT JOIN spark_handoffs h ON h.id = (SELECT max(id) FROM spark_handoffs WHERE spark_id = s.id)
+         WHERE ${clauses.join(" AND ")}
          ORDER BY s.captured_at DESC, s.rowid DESC`,
       )
-      .all();
-    const counts: Record<SparkStatus, number> = { captured: 0, handed_off: 0, dropped: 0 };
-    const sparks = rows.map(({ h_at, h_form, h_agent, ...spark }) => {
-      counts[spark.status] += 1;
-      return { ...spark, last_handoff: h_at !== null && h_form !== null ? { at: h_at, form: h_form, agent: h_agent } : null };
+      .all(...params);
+    const sparks = rows.map(({ h_at, h_form, h_agent, title_marked, snippet, ...spark }) => {
+      const entry: SparkListEntry = { ...spark, last_handoff: h_at !== null && h_form !== null ? { at: h_at, form: h_form, agent: h_agent } : null };
+      if (title_marked !== null) entry.title_marked = title_marked;
+      if (snippet !== null && snippet.includes("<mark>")) entry.snippet = snippet;
+      return entry;
     });
-    return { sparks, counts };
+    const counts: Record<SparkStatus, number> = { captured: 0, handed_off: 0, dropped: 0 };
+    for (const { status, n } of this.db.query<{ status: SparkStatus; n: number }, []>("SELECT status, count(*) AS n FROM sparks GROUP BY status").all()) counts[status] = n;
+    const projects = this.db
+      .query<{ project: string | null }, []>("SELECT DISTINCT project FROM sparks ORDER BY project IS NULL, project")
+      .all()
+      .map((r) => r.project);
+    return { sparks, counts, projects };
   }
 
   /** `GET /cc/sparks/<id>`: the Spark with its Handoffs, oldest first. */

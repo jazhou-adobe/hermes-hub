@@ -253,13 +253,14 @@ export async function refreshSparks(): Promise<void> {
 /** A Spark this tab captured: at the top of the list as Captured, and counted in the side nav at once. */
 export function sparkCaptured(spark: SparkView): void {
   const { handoffs: _, ...entry } = spark;
-  const sparks = state.sparks ?? { sparks: [], counts: { captured: 0, handed_off: 0, dropped: 0 } };
+  const sparks = state.sparks ?? { sparks: [], counts: { captured: 0, handed_off: 0, dropped: 0 }, projects: [] };
   // The `spark` event's refresh may have listed it already.
   if (sparks.sparks.some((s) => s.id === spark.id)) return;
   set({
     sparks: {
       sparks: [{ ...entry, last_handoff: null }, ...sparks.sparks],
       counts: { ...sparks.counts, captured: sparks.counts.captured + 1 },
+      projects: sparks.projects.includes(spark.project) ? sparks.projects : [...sparks.projects, spark.project],
     },
   });
 }
