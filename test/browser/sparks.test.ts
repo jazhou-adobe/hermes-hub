@@ -162,22 +162,22 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
       expect(earlier.status).toBe(201);
       const earlierId: string = (await earlier.json()).id;
       await page.reload({ waitUntil: "load" });
-      await page.waitForSelector(`tr[data-spark="${earlierId}"]`);
+      await page.waitForSelector(`li[data-spark="${earlierId}"]`);
       expect(await navCount(page)).toBe("1 Captured");
 
       // Enter captures: the new Spark lands at the top as Captured, the field clears and keeps focus, the nav counts it.
       await page.click("#cap-title");
       await page.type("#cap-title", "Group Feed Rounds by project");
       await page.keyboard.press("Enter");
-      await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-spark]").length === 2);
-      expect(await page.$$eval("tbody tr[data-spark] td:first-child", (tds) => tds.map((td) => td.textContent!.trim()))).toEqual([
+      await page.waitForFunction(() => document.querySelectorAll("li[data-spark]").length === 2);
+      expect(await page.$$eval("li[data-spark] .hh-spark-card-title", (hs) => hs.map((h) => h.textContent!.trim()))).toEqual([
         "Group Feed Rounds by project",
         "Offline mode for practice tests",
       ]);
-      const first = await page.$$eval("tbody tr[data-spark]:first-child td", (tds) => tds.map((td) => td.textContent!.trim()));
-      expect(first.slice(1, 4)).toEqual(["No project", "Captured", "No Handoff yet"]);
-      const second = await page.$$eval(`tr[data-spark="${earlierId}"] td`, (tds) => tds.map((td) => td.textContent!.trim()));
-      expect(second[1]).toBe("naplango");
+      expect(await page.$eval("li[data-spark]:first-child .hh-badge", (el) => el.textContent!.trim())).toBe("Captured");
+      const second = await page.$eval(`li[data-spark="${earlierId}"]`, (li) => [li.querySelector(".hh-spark-card-note")!.textContent, li.textContent]);
+      expect(second[0]).toBe("Kids lose signal. · Cache the next 3 tests");
+      expect(second[1]).toContain("naplango");
       expect(await page.$eval("#cap-title", (el) => (el as HTMLInputElement).value)).toBe("");
       expect(await page.evaluate(() => document.activeElement?.id)).toBe("cap-title");
       expect(await navCount(page)).toBe("2 Captured");
@@ -187,10 +187,10 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
       // An empty title is refused in place, nothing captured.
       await page.keyboard.press("Enter");
       await page.waitForSelector("#cap-err");
-      expect(await page.$$eval("tbody tr[data-spark]", (trs) => trs.length)).toBe(2);
+      expect(await page.$$eval("li[data-spark]", (lis) => lis.length)).toBe(2);
 
-      // The row opens the Spark page: breadcrumbs, title, status word, times, "No note", no project.
-      await page.click("tbody tr[data-spark]:first-child a.hh-link");
+      // The card opens the Spark page: breadcrumbs, title, status word, times, "No note", no project.
+      await page.click("li[data-spark]:first-child a.hh-link");
       await page.waitForSelector("#spark-note-h");
       const newId = new URL(page.url()).pathname.split("/").at(-1)!;
       expect(newId).toMatch(/^sp_[0-9a-z]{12}$/);
@@ -222,9 +222,73 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
 
       // The breadcrumb leads back to the list.
       await page.click(".hh-breadcrumbs a");
-      await page.waitForSelector("tbody tr[data-spark]");
+      await page.waitForSelector("li[data-spark]");
       expect(new URL(page.url()).pathname).toBe("/sparks");
       await page.close();
+    },
+    60_000,
+  );
+
+  test(
+    "Cards | Table: Cards by default, empty facts left out, the whole card opens the Spark, Table survives a reload",
+    async () => {
+      const bare = await captured({ title: "Card view default check" });
+      const full = await captured({ title: "Card with a project", note: "First line\n\n- item **one**\n- item two", project: PROJECT });
+      const page = await browser!.newPage();
+      try {
+        await page.setViewport({ width: 1440, height: 900 });
+        await page.goto(`${url}/sparks`, { waitUntil: "load" });
+        await page.waitForSelector(`li[data-spark="${bare.id}"]`);
+        const pressed = () => page.$$eval(".hh-spark-view button", (bs) => bs.map((b) => [b.textContent!.trim(), b.getAttribute("aria-pressed")]));
+        expect(await pressed()).toEqual([
+          ["Cards", "true"],
+          ["Table", "false"],
+        ]);
+        expect(await page.$("tr[data-spark]")).toBeNull();
+
+        // A card leaves out what a Spark does not have: no "No project", no "No Handoff yet", no note line.
+        const card = (id: string) =>
+          page.$eval(`li[data-spark="${id}"]`, (li) => ({ note: li.querySelector(".hh-spark-card-note")?.textContent ?? null, text: li.textContent! }));
+        const b = await card(bare.id);
+        expect(b.note).toBeNull();
+        expect(b.text).toContain("Captured today");
+        for (const absent of ["No project", "No Handoff yet", "Last Handoff"]) expect(b.text).not.toContain(absent);
+        const f = await card(full.id);
+        expect(f.note).toBe("First line · item one · item two");
+        expect(f.text).toContain("naplango");
+        expect(await axe(page)).toEqual([]);
+
+        // The whole card is the link: a click in its corner, away from the title, opens the Spark.
+        const box = (await (await page.$(`li[data-spark="${full.id}"]`))!.boundingBox())!;
+        await page.mouse.click(box.x + box.width - 8, box.y + box.height - 8);
+        await page.waitForFunction((id) => location.pathname === `/sparks/${id}`, {}, full.id);
+        await page.goBack();
+
+        // The title link is the card's one tab stop; Enter on it opens the Spark.
+        await page.waitForSelector(`li[data-spark="${bare.id}"]`);
+        expect(await page.$$eval(`li[data-spark="${bare.id}"] :is(a, button, [tabindex])`, (els) => els.length)).toBe(1);
+        await page.focus(`li[data-spark="${bare.id}"] a`);
+        await page.keyboard.press("Enter");
+        await page.waitForFunction((id) => location.pathname === `/sparks/${id}`, {}, bare.id);
+        await page.goBack();
+
+        // Table: the compact rows with their empty words, kept across a reload.
+        await (await page.waitForSelector("xpath/.//*[contains(@class, 'hh-spark-view')]/button[normalize-space(.)='Table']"))!.click();
+        await page.waitForSelector(`tr[data-spark="${bare.id}"]`);
+        expect(await page.$("li[data-spark]")).toBeNull();
+        const cells = await page.$$eval(`tr[data-spark="${bare.id}"] td`, (tds) => tds.map((td) => td.textContent!.trim()));
+        expect(cells.slice(1, 4)).toEqual(["No project", "Captured", "No Handoff yet"]);
+        expect(await axe(page)).toEqual([]);
+        await page.reload({ waitUntil: "load" });
+        await page.waitForSelector(`tr[data-spark="${bare.id}"]`);
+        expect(await pressed()).toEqual([
+          ["Cards", "false"],
+          ["Table", "true"],
+        ]);
+      } finally {
+        await page.evaluate(() => localStorage.removeItem("hermes-hub.sparks-view"));
+        await page.close();
+      }
     },
     60_000,
   );
@@ -364,8 +428,8 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
       await one.waitForSelector("dialog[open][role=alertdialog]");
       await clickButton(one, "Delete Spark");
       await one.waitForFunction(() => location.pathname === "/sparks", { polling: 100 });
-      await one.waitForSelector("tbody tr[data-spark], .hh-empty-state");
-      expect(await one.$(`tr[data-spark="${spark.id}"]`)).toBeNull();
+      await one.waitForSelector("li[data-spark], .hh-empty-state");
+      expect(await one.$(`[data-spark="${spark.id}"]`)).toBeNull();
 
       // Page two, still open on the Spark, shows Not found.
       await two.waitForFunction((id) => document.body.textContent!.includes(`No Spark ${id} on this Hub`), { polling: 100 }, spark.id);
@@ -489,12 +553,13 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
       expect(snapshot).toEqual({ Title: title, Project: PROJECT, Note: note });
       expect(await axe(page)).toEqual([]);
 
-      // The list row shows the last Handoff.
+      // The list's card shows the last Handoff.
       await page.goto(`${url}/sparks`, { waitUntil: "load" });
-      await page.waitForSelector(`tr[data-spark="${spark.id}"]`);
-      const cells = await page.$$eval(`tr[data-spark="${spark.id}"] td`, (tds) => tds.map((td) => td.textContent!.trim()));
-      expect(cells[2]).toBe("Handed off");
-      expect(cells[3]).toMatch(/^Markdown · (\d{1,2} [A-Z][a-z]{2}|[A-Z][a-z]{2} \d{1,2})$/);
+      await page.waitForSelector(`li[data-spark="${spark.id}"]`);
+      expect(await page.$eval(`li[data-spark="${spark.id}"] .hh-badge`, (el) => el.textContent!.trim())).toBe("Handed off");
+      expect(await page.$eval(`li[data-spark="${spark.id}"] .hh-spark-card-foot`, (el) => el.textContent!.replace(/\s+/g, " "))).toContain(
+        "Last Handoff · Markdown · today",
+      );
       expect(await axe(page)).toEqual([]);
       await page.close();
     },
@@ -704,30 +769,30 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
       try {
         await page.setViewport({ width: 1440, height: 900 });
         await page.goto(`${url}/sparks`, { waitUntil: "load" });
-        await page.waitForSelector(`tr[data-spark="${kept.id}"]`);
+        await page.waitForSelector(`li[data-spark="${kept.id}"]`);
         const dropped = "xpath/.//*[@role='group' and @aria-labelledby='f-status']/button[contains(., 'Dropped')]";
-        expect(await page.$(`tr[data-spark="${gone.id}"]`)).toBeNull();
+        expect(await page.$(`li[data-spark="${gone.id}"]`)).toBeNull();
         expect(await (await page.waitForSelector(dropped))!.evaluate((b) => b.getAttribute("aria-pressed"))).toBe("false");
 
         await (await page.waitForSelector(dropped))!.click();
-        await page.waitForSelector(`tr[data-spark="${gone.id}"]`);
+        await page.waitForSelector(`li[data-spark="${gone.id}"]`);
         expect(new URL(page.url()).searchParams.getAll("status")).toEqual(["captured", "handed_off", "dropped"]);
 
         await page.type("#sparks-search", "quokka");
-        await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-spark]").length === 2);
-        expect(await page.$$eval("tbody tr[data-spark] mark.hh-match", (ms) => ms.map((m) => m.textContent))).toEqual(["Quokka", "quokka"]);
+        await page.waitForFunction(() => document.querySelectorAll("li[data-spark]").length === 2);
+        expect(await page.$$eval("li[data-spark] mark.hh-match", (ms) => ms.map((m) => m.textContent))).toEqual(["Quokka", "quokka"]);
         expect(await page.$eval(".hh-filter-tray-actions [role=status]", (el) => el.textContent)).toMatch(/^Showing 2 of \d+$/);
         expect(new URL(page.url()).searchParams.get("q")).toBe("quokka");
         expect(await axe(page)).toEqual([]);
 
         // Reload and Back from a Spark page keep the filters.
         await page.reload({ waitUntil: "load" });
-        await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-spark] mark.hh-match").length === 2);
+        await page.waitForFunction(() => document.querySelectorAll("li[data-spark] mark.hh-match").length === 2);
         expect(await page.$eval("#sparks-search", (el) => (el as HTMLInputElement).value)).toBe("quokka");
-        await page.click(`tr[data-spark="${kept.id}"] a`);
+        await page.click(`li[data-spark="${kept.id}"] a`);
         await page.waitForFunction(() => location.pathname.startsWith("/sparks/sp_"));
         await page.goBack();
-        await page.waitForFunction(() => document.querySelectorAll("tbody tr[data-spark] mark.hh-match").length === 2);
+        await page.waitForFunction(() => document.querySelectorAll("li[data-spark] mark.hh-match").length === 2);
         expect(await (await page.waitForSelector(dropped))!.evaluate((b) => b.getAttribute("aria-pressed"))).toBe("true");
 
         // Filtered empty, distinct from No Sparks yet, and Clear filters back to the default.
@@ -738,8 +803,8 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
         expect(await page.evaluate(() => document.body.textContent!.includes("No Sparks yet."))).toBe(false);
         expect(await axe(page)).toEqual([]);
         await page.click(".hh-empty-state button");
-        await page.waitForSelector(`tr[data-spark="${kept.id}"]`);
-        expect(await page.$(`tr[data-spark="${gone.id}"]`)).toBeNull();
+        await page.waitForSelector(`li[data-spark="${kept.id}"]`);
+        expect(await page.$(`li[data-spark="${gone.id}"]`)).toBeNull();
         expect(await page.$eval("#sparks-search", (el) => (el as HTMLInputElement).value)).toBe("");
         await page.waitForFunction(() => location.search === "");
       } finally {

@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import type { SparkFilter, SparkList, SparkStatus } from "../../../src/hub/engine.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import type { SparkFilter, SparkList, SparkListEntry, SparkStatus } from "../../../src/hub/engine.ts";
 import { captureSpark, sparkList, sparkQuery } from "../api.ts";
 import { dayTime, hhmm, plural } from "../format.ts";
 import { Icon } from "../icons.tsx";
@@ -30,6 +30,95 @@ function readFilters(search: string): Filters {
   };
 }
 
+/** How the list shows: cards (default) or the compact table. Per browser. */
+type View = "cards" | "table";
+const VIEW_KEY = "hermes-hub.sparks-view";
+
+function useView(): [View, (view: View) => void] {
+  const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "table" ? "table" : "cards"));
+  const choose = useCallback((next: View) => {
+    setView(next);
+    if (next === "table") localStorage.setItem(VIEW_KEY, "table");
+    else localStorage.removeItem(VIEW_KEY);
+  }, []);
+  return [view, choose];
+}
+
+/** A note (or its search snippet, `<mark>`s kept) as one line of plain text: the markdown syntax (fences, headings, list
+ * and quote markers, emphasis, links) stripped, and its lines and list items joined by " · " (blank lines dropped; a
+ * line ending in ":" leads into the next with a space). */
+function plainNote(note: string): string {
+  return note
+    .replace(/```[^\n]*\n?/g, "")
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "")
+        .replace(/[*_~`]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter(Boolean)
+    .reduce((text, line) => (text ? `${text}${text.endsWith(":") ? " " : " · "}${line}` : line), "");
+}
+
+const DAY_MS = 86_400_000;
+
+/** `today`, `yesterday`, `4 days ago` within the week, else `3 Nov`. */
+function relativeDay(iso: string): string {
+  const d = new Date(iso);
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(d).setHours(0, 0, 0, 0)) / DAY_MS);
+  if (days <= 0) return "today";
+  if (days === 1) return "yesterday";
+  if (days < 7) return `${days} days ago`;
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
+/** One Spark as a card: the title links to its page and, stretched over the card, makes the whole card its target. The
+ * project and the last Handoff show only when there is one. */
+function SparkCard({ spark: s }: { spark: SparkListEntry }) {
+  const to = `/sparks/${encodeURIComponent(s.id)}`;
+  const excerpt = s.snippet ? renderSnippet(plainNote(s.snippet)) : plainNote(s.note);
+  return (
+    <li className="hh-card hh-spark-card" data-spark={s.id}>
+      <h2 className="hh-heading-md hh-spark-card-title">
+        <a className="hh-link hh-spark-card-link" href={to} onClick={linkClick(to)}>
+          {s.title_marked ? renderSnippet(s.title_marked) : s.title}
+        </a>
+      </h2>
+      {excerpt ? <p className="hh-body-sm hh-spark-card-note">{excerpt}</p> : null}
+      <div className="hh-spark-card-foot">
+        <div className="hh-row">
+          <SparkStatusBadge status={s.status} />
+          {s.project ? (
+            <span className="hh-mono-sm hh-spark-card-fact" title={s.project}>
+              {projectFolder(s.project)}
+            </span>
+          ) : null}
+        </div>
+        <p className="hh-row hh-mono-sm">
+          <span className="hh-spark-card-fact">
+            <Icon name="clock" /> Captured <time dateTime={s.captured_at}>{relativeDay(s.captured_at)}</time>
+          </span>
+          {s.last_handoff ? (
+            <span>
+              <span className="hh-spark-card-fact">
+                <Icon name="send" /> Last Handoff
+              </span>{" "}
+              · <span className="hh-spark-card-fact">{handoffFormWord(s.last_handoff)}</span> ·{" "}
+              <time className="hh-spark-card-fact" dateTime={s.last_handoff.at}>
+                {relativeDay(s.last_handoff.at)}
+              </time>
+            </span>
+          ) : null}
+        </p>
+      </div>
+    </li>
+  );
+}
+
 const isDefaultStatus = (status: SparkStatus[]) => status.length === DEFAULT_STATUSES.length && DEFAULT_STATUSES.every((s) => status.includes(s));
 
 /** The Hub filter for these filters: the default statuses and an empty search are left out. */
@@ -56,6 +145,7 @@ export function Sparks() {
   const [searchInput, setSearchInput] = useState(initial.q);
   const [q, setQ] = useState(initial.q.trim());
   const [list, setList] = useState<SparkList | null>(null);
+  const [view, setView] = useView();
   const total = all === null ? null : all.counts.captured + all.counts.handed_off + all.counts.dropped;
   const empty = total === 0;
 
@@ -140,6 +230,16 @@ export function Sparks() {
         <span className="hh-mono" role="status">
           {all === null || total === null ? "Loading…" : `${plural(total, "Spark")} · ${all.counts.captured} Captured · newest captured first`}
         </span>
+        {total ? (
+          <span className="hh-row hh-spark-view" role="group" aria-label="View">
+            <button type="button" className="hh-chip" aria-pressed={view === "cards"} onClick={() => setView("cards")}>
+              {view === "cards" ? <Icon name="check" /> : null} Cards
+            </button>
+            <button type="button" className="hh-chip" aria-pressed={view === "table"} onClick={() => setView("table")}>
+              {view === "table" ? <Icon name="check" /> : null} Table
+            </button>
+          </span>
+        ) : null}
       </div>
       {connection === "offline" ? (
         <div className="hh-alert" data-tone="destructive" role="alert">
@@ -272,6 +372,12 @@ export function Sparks() {
                 <p className="hh-body-sm hh-measure">Every Spark is Dropped. Turn on the Dropped chip to see them.</p>
               )}
             </div>
+          ) : view === "cards" ? (
+            <ul className="hh-spark-cards hh-grid" aria-label="Sparks, newest captured first">
+              {list.sparks.map((s) => (
+                <SparkCard key={s.id} spark={s} />
+              ))}
+            </ul>
           ) : (
             <div className="hh-table-wrap" data-density="compact" role="region" tabIndex={0} aria-label="Sparks, newest captured first">
               <table className="hh-table">

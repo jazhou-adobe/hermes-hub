@@ -68,11 +68,12 @@ Regions:
 
 | Region | Component | Notes |
 |---|---|---|
-| Page head | `.hh-page-head` | "Sparks" `h1`; a `role="status"` mono line "N Sparks · N Captured · newest captured first" |
+| Page head | `.hh-page-head` | "Sparks" `h1`; a `role="status"` mono line "N Sparks · N Captured · newest captured first"; at the end a "View" group of two `.hh-chip[aria-pressed]` (**Cards** \| **Table**, the pressed one with `check`), as the Feed's layout switch. Cards by default; the choice is kept per browser |
 | Offline alert | `.hh-alert[data-tone="destructive"]` | `role="alert"`, "Sparks may be stale", last update time; capture and edits are refused |
 | Capture | `form.hh-card.hh-stack` | One `.hh-row.hh-spark-inline-form`: the `.hh-field.hh-spark-inline-field` "Capture a Spark" (grows) and a primary **Capture** button on the control's baseline; `.hh-hint` "Enter captures it as Captured. Or press `i` on any page."; `.hh-error` with `role="alert"` on a refused capture. Focus stays in the field after Enter |
 | Filter tray | `.hh-tray.hh-filter-tray[data-density="compact"]` | Search field over titles and notes; Status `.hh-chip[aria-pressed]` group (Captured, Handed off, Dropped, each with "· count"; Captured and Handed off on by default); Project chips by folder name (full root in `title`), one at a time; `.hh-filter-tray-actions` with a `role="status"` "Showing N of M" and **Clear filters** (ghost, small) when a filter differs from the default. The URL holds the filters (`?status=…&project=…&q=…`) |
-| List | `.hh-table-wrap[data-density="compact"]` > `table.hh-table` | Focusable `role="region"`, visually hidden caption. Columns: Spark (title link to the Spark page, the search snippet under it with matches marked), Project (folder, mono), Status (badge), Last Handoff (form word and date, or "No Handoff yet"), Captured (mono day and time). Newest captured first |
+| List · Cards | `ul.hh-spark-cards.hh-grid` > `li.hh-card.hh-spark-card` | Equal cards in `.hh-grid` columns, newest captured first. Each card: an `h2.hh-heading-md` title link to the Spark page (two lines at most), stretched over the card so the whole card opens it and the title is the one tab stop, the ring drawn on the card; a muted `.hh-body-sm` note excerpt (three lines at most; markdown stripped, lines joined with " · "; the search snippet with matches marked when searching); a foot pinned to the bottom with the status badge and the project folder (mono, full root in `title`), then `clock` "Captured today" and `send` "Last Handoff · form · day". No project and no Handoff are left out, not written as "No project" or "No Handoff yet" |
+| List · Table | `.hh-table-wrap[data-density="compact"]` > `table.hh-table` | Focusable `role="region"`, visually hidden caption. Columns: Spark (title link to the Spark page, the search snippet under it with matches marked), Project (folder, mono), Status (badge), Last Handoff (form word and date, or "No Handoff yet"), Captured (mono day and time). Newest captured first |
 
 States:
 
@@ -83,7 +84,7 @@ States:
 | Filtered empty | `.hh-empty-state` "No Sparks match" · "No Spark has every status, project and word you chose." · **Clear filters** |
 | Only Dropped | `.hh-empty-state` "No Sparks match" · "Every Spark is Dropped. Turn on the Dropped chip to see them." |
 | Live | Every change from any tab or device (`spark` event) refreshes the list, the counts and the nav count in place |
-| Offline | The alert above; rows stay |
+| Offline | The alert above; cards or rows stay |
 
 ### Quick capture
 

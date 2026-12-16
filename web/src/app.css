@@ -1920,6 +1920,83 @@ button.hh-log-calendar-day[data-selected='true'] {
   padding-block-start: 0;
 }
 
+/* Gap: the Cards | Table switch in the page head, the Feed's layout switch (.hh-feed-layout) under its own name. */
+.hh-spark-view {
+  gap: var(--hh-space-1);
+  margin-inline-start: auto;
+}
+
+/* Gap: the list of Spark cards (laid out by .hh-grid) carries no bullets or indent. */
+.hh-spark-cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Gap: a card that is one link. The title's link stretches over the card (::after), so a click anywhere opens the Spark
+   and the title is the one tab stop; the ring moves from the link to the card it stands for. */
+.hh-spark-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-3);
+}
+.hh-spark-card-link {
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.hh-spark-card-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.hh-spark-card:hover {
+  border-color: var(--hh-ring);
+}
+.hh-spark-card:hover .hh-spark-card-link {
+  text-decoration: underline;
+}
+/* Scoped under the card to outrank the world's `html[data-theme] :focus-visible` ring. */
+.hh-spark-card .hh-spark-card-link:focus-visible {
+  outline: 0;
+}
+.hh-spark-card:has(.hh-spark-card-link:focus-visible) {
+  outline: var(--hh-focus-ring-width) solid var(--hh-ring);
+  outline-offset: var(--hh-focus-ring-offset);
+}
+
+/* Gap: the title wraps to two lines at most, the note excerpt to three; the rest is on the Spark page. */
+.hh-spark-card-title,
+.hh-spark-card-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.hh-spark-card-title {
+  -webkit-line-clamp: 2;
+}
+.hh-spark-card-note {
+  -webkit-line-clamp: 3;
+  color: var(--hh-muted-foreground);
+}
+
+/* Gap: the card's foot (status · project, then captured · last Handoff) is pinned to the bottom, so equal cards in a
+   grid line their badges up. Each fact wraps whole, never splitting "Captured 3 Dec"; the Handoff, the longest, breaks
+   only at its middle dots. */
+.hh-spark-card-foot {
+  display: grid;
+  gap: var(--hh-space-2);
+  margin-top: auto;
+}
+.hh-spark-card-foot > .hh-row {
+  margin: 0;
+  gap: var(--hh-space-1) var(--hh-space-3);
+}
+.hh-spark-card-fact {
+  white-space: nowrap;
+}
+
 /* ---------- Simplified surfaces (v3, owner request 2026-12-14) ----------
    Fewer lines: the strip holder, the recommended and chosen option boundaries, alerts and focus keep their edges; every
    other section rule, row frame and routine shadow goes, and spacing or a surface token separates content instead.

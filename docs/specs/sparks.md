@@ -100,14 +100,24 @@ Layout **A · Pages** from the prototype. Visuals come from the design system. T
 
 ### Sparks list: `/sparks`
 
-- **Page head:** "Sparks", with a count of Sparks shown.
+- **Page head:** "Sparks", with a count of Sparks shown, and a **Cards | Table** view switch. Cards is the default; the choice is remembered per browser (local storage), like the Feed's layout switch.
 - **Capture field:** at the top. Title only; Enter captures; the new Spark appears at the top of the list as Captured. A hint names `i` for capturing from any page.
 - **Filter tray**, as on the Answered log:
   - **status chips** Captured / Handed off / Dropped, with counts. By default Captured and Handed off are on and Dropped is off;
   - **project chips** for each project in use plus **No project**;
   - **search** over titles and notes, matches marked (`mark.hh-match`);
   - "Showing N of M · Clear filters" when filtered.
-- **The list:** compact, newest captured first. Each row shows title, project (folder name), status word, and the last Handoff ("Claude Code command · 13 Dec") or "No Handoff yet". A row opens the Spark page.
+- **The list:** newest captured first, as cards or a table:
+  - **Cards** (default): a responsive grid of equal cards (design review on branch `prototype/sparks-cards`, variant A · Grid). Each card shows:
+    - the title, large, up to two lines;
+    - about three lines of the note as plain text, its markdown stripped and its lines and list items joined with " · ", or the search snippet with matches marked when searching;
+    - the status word;
+    - the project's folder name, only when it has one;
+    - the captured day ("today", "yesterday", "4 days ago", else "3 Dec");
+    - the last Handoff ("Last Handoff · Claude Code command · today"), only when there is one.
+
+    The whole card opens the Spark page; its title is the link and the one keyboard stop.
+  - **Table:** compact. Each row shows title, project (folder name), status word, and the last Handoff ("Claude Code command · 13 Dec") or "No Handoff yet". A row opens the Spark page.
 - **States:**
   - **Has Sparks.**
   - **Empty:** "No Sparks yet.", with the capture field focused.
@@ -217,6 +227,7 @@ They follow the existing `/cc/*` rules: same origin, the browser guard, Basic au
 - **Command Center:** browser tests beside `test/browser/feed-focus.test.ts` (puppeteer-core, the production bundle):
   - `i` capture from the Feed;
   - list filters, search and its default;
+  - the Cards | Table switch, its default and that it survives a reload; a card opening the Spark page;
   - note edit;
   - Handoff menu order and last used;
   - the toast and the history;
