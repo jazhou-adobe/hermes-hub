@@ -43,6 +43,8 @@ for (const t of targets) {
   page.on("response", (r) => r.status() >= 400 && problems.push(`${t.name}: HTTP ${r.status()} ${r.url()}`));
   await page.goto(`http://localhost:${server.port}/${relative(OUT, t.file)}`, { waitUntil: "load" });
   await page.evaluate(() => document.fonts.ready);
+  // Dialogs pop and toasts rise in from opacity 0 (hh-pop, hh-enter); shoot the settled frame, not the first one.
+  await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)));
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   if (overflow > 0) problems.push(`${t.name}: page is ${overflow}px wider than the viewport`);
   await page.screenshot({ path: `${SHOTS}/${t.name}.png`, fullPage: true });

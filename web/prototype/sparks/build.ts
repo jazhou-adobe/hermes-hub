@@ -436,10 +436,11 @@ function historyTable(spark: Spark, level: number, id: string): string {
   const rows = spark.handoffs
     .map(
       (ho, i) =>
-        `<tr><td class="hh-mono">${whenFull(ho.at)}</td><td>${ho.form === "markdown" ? icon("markdown") : icon("code")} ${formWord(ho)}</td><td class="hh-mono-sm" title="${esc(ho.project ?? "")}">${esc(folder(ho.project))}</td><td>${snapshot(ho, i === spark.handoffs.length - 1, `${id}-snap-${i}`)}</td></tr>`,
+        // The snapshot gets its own full-width row under its entry, so an open snapshot never stretches the entry row.
+        `<tr><td class="hh-mono">${whenFull(ho.at)}</td><td>${ho.form === "markdown" ? icon("markdown") : icon("code")} ${formWord(ho)}</td><td class="hh-mono" title="${esc(ho.project ?? "")}">${esc(folder(ho.project))}</td></tr><tr><td colspan="3">${snapshot(ho, i === spark.handoffs.length - 1, `${id}-snap-${i}`)}</td></tr>`,
     )
     .join("");
-  return `${head}<p class="hh-body-sm">${HISTORY_NOTE}</p><div class="hh-table-wrap" data-density="compact" role="region" tabindex="0" aria-label="Handoff history, newest first"><table class="hh-table"><caption class="hh-visually-hidden">Handoff history, newest first</caption><thead><tr><th scope="col">Copied</th><th scope="col">Form</th><th scope="col">Project</th><th scope="col">Snapshot</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `${head}<p class="hh-body-sm">${HISTORY_NOTE}</p><div class="hh-table-wrap" data-density="compact" role="region" tabindex="0" aria-label="Handoff history, newest first"><table class="hh-table"><caption class="hh-visually-hidden">Handoff history, newest first</caption><thead><tr><th scope="col">Copied</th><th scope="col">Form</th><th scope="col">Project</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function historyList(spark: Spark, level: number, id: string): string {
@@ -449,7 +450,7 @@ function historyList(spark: Spark, level: number, id: string): string {
   return `${head}<p class="hh-body-sm">${HISTORY_NOTE}</p><ul class="hh-list" aria-labelledby="${id}-hist-h">${spark.handoffs
     .map(
       (ho, i) =>
-        `<li class="hh-list-row"><span class="hh-mono">${whenFull(ho.at)}</span><span class="hh-list-row-main hh-stack"><span>${ho.form === "markdown" ? icon("markdown") : icon("code")} ${formWord(ho)} · <span class="hh-mono-sm">${esc(folder(ho.project))}</span></span>${snapshot(ho, i === spark.handoffs.length - 1, `${id}-snap-${i}`)}</span></li>`,
+        `<li class="hh-list-row"><div class="hh-list-row-main hh-stack"><span class="hh-body-sm"><strong>${ho.form === "markdown" ? icon("markdown") : icon("code")} ${formWord(ho)}</strong></span><span class="hh-mono-sm">${whenFull(ho.at)} · <span title="${esc(ho.project ?? "")}">${esc(folder(ho.project))}</span></span>${snapshot(ho, i === spark.handoffs.length - 1, `${id}-snap-${i}`)}</div></li>`,
     )
     .join("")}</ul>`;
 }
