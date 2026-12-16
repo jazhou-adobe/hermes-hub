@@ -32,8 +32,9 @@ function freePort(): number {
 }
 
 async function axe(page: Page): Promise<string[]> {
-  // Contrast is measured once overlays have finished popping in (a dialog enters from opacity 0).
-  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
+  // Contrast is measured once overlays have finished popping in (a dialog enters from opacity 0). An animation cancelled
+  // meanwhile (its element left the page) rejects `finished` with AbortError; it is over either way.
+  await page.evaluate(() => Promise.allSettled(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await page.evaluate(await Bun.file(require.resolve("axe-core/axe.min.js")).text());
   return page.evaluate(async () => {
     const injected = window as unknown as { axe: typeof AxeCore };
