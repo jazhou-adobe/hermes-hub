@@ -95,6 +95,7 @@ contents_days = 14  # Prune a Revision's Contents this many days after a newer R
 - **Also taken** before every `hermes-hub migrate`, and on demand with `hermes-hub backup [path]`. A `path` on another volume gets copies of the files instead of hard links.
 - **Restore:** stop the Hub (`hermes-hub stop`), then `hermes-hub restore <backup folder>`, which first backs up the current `hub.db` and `contents/`, then puts both back from the backup. A legacy `hub-YYYY-MM-DD.db` file restores as the database alone, with an empty `contents/`.
 - **Why it matters:** history is never deleted (answered log), apart from pruned Contents, so backups matter.
+- **Sparks** live in `hub.db`, so every backup and restore carries them; they are never pruned ([sparks.md](sparks.md#storage)).
 
 ## Two Hubs
 
