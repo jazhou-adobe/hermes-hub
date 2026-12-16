@@ -57,8 +57,9 @@ First focusable element: "Skip to strip bay" on triage, "Skip to content" elsewh
 
 Line icons on a 24-unit grid, drawn in `currentColor`. The path data is `preview/hermes-icons.json` (icon name → SVG path), the file apps copy; the preview's `Icon` component and any app sprite read it. The stroke lives in `.hh-icon` (`fill: none`, `stroke: currentColor`, `stroke-width: var(--hh-border-width-thick)`, round caps and joins), so an inline `<svg class="hh-icon" viewBox="0 0 24 24"><path d="…"/></svg>` needs no presentation attributes; size `--hh-icon-size`.
 
-- Set: `check`, `x`, `clock`, `chevron-down`, `chevron-right`, `link`, `file`, `code`, `diff`, `markdown`, `image`, `keyboard`, `signal`, `alert`, `user`, `menu`, `more`, `settings`, `send`, `lock`, `lock-open`, `copy`, `trash`, `refresh`, `bay`, `arrow-right`, `arrow-left`, `spark`.
+- Set: `check`, `x`, `clock`, `chevron-down`, `chevron-right`, `link`, `file`, `code`, `diff`, `markdown`, `image`, `keyboard`, `signal`, `alert`, `user`, `menu`, `more`, `settings`, `send`, `lock`, `lock-open`, `copy`, `trash`, `refresh`, `bay`, `arrow-right`, `arrow-left`, `spark`, `theme`.
 - `spark` is a four-point flash with a small plus beside it: Sparks (the side nav entry and the Captured badge).
+- `theme` is a crescent moon: the app bar's quick theme toggle.
 - Decorative by default (`aria-hidden="true"`, `focusable="false"`) beside words; an icon that names a control alone takes `role="img"` and `aria-label`, and the control a tooltip.
 - Never a Unicode glyph or emoji in place of an icon (triangles, check marks, warning signs); the validator fails them in code and styles. The Feed index's In view cue is `chevron-right` plus the words.
 

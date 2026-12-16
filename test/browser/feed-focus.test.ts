@@ -170,6 +170,46 @@ describe.skipIf(!enabled)("Command Center in Chrome", () => {
     await page.close();
   });
 
+  test("the app bar's theme toggle steps through the themes, saves each, and puts the theme back when a save fails", async () => {
+    const page = await openFeed(1440, 900);
+    const theme = () => page.evaluate(() => document.documentElement.dataset.theme);
+    const label = () => page.$eval('button[aria-describedby="tip-theme"]', (b) => b.getAttribute("aria-label"));
+    const saved = () => engine!.settings().theme;
+    const toggle = async (to: string) => {
+      await page.click('button[aria-describedby="tip-theme"]');
+      await page.waitForFunction((t) => document.documentElement.dataset.theme === t, { polling: 50 }, to);
+    };
+
+    expect(await theme()).toBe("hermes-flight-director");
+    expect(await label()).toBe("Theme: Flight Director 2169. Switch to Dark");
+    // Its tooltip opens below the app bar's button, on screen.
+    await page.hover('button[aria-describedby="tip-theme"]');
+    const tip = await page.$eval("#tip-theme", (el) => {
+      const r = el.getBoundingClientRect();
+      return { onScreen: r.top >= 0 && r.right <= innerWidth, text: el.textContent };
+    });
+    expect(tip).toEqual({ onScreen: true, text: "Flight Director 2169 · switch to Dark" });
+    await toggle("hermes-dark");
+    expect(await label()).toBe("Theme: Dark. Switch to Light");
+    await toggle("hermes-light");
+    for (let i = 0; i < 50 && saved() !== "hermes-light"; i++) await Bun.sleep(20);
+    expect(saved()).toBe("hermes-light");
+
+    await page.reload({ waitUntil: "load" });
+    await page.waitForFunction(() => document.documentElement.dataset.theme === "hermes-light", { polling: 50 });
+
+    // The Hub refuses the save: the toggle shows Flight Director at once, then puts Light back.
+    await page.setRequestInterception(true);
+    page.on("request", (req) => void (req.method() === "PUT" && req.url().endsWith("/cc/settings") ? req.abort() : req.continue()));
+    await page.click('button[aria-describedby="tip-theme"]');
+    await page.waitForFunction(() => document.querySelector('[role="status"][aria-live="polite"]')?.textContent?.includes("Theme not saved"), { polling: 50 });
+    expect(await theme()).toBe("hermes-light");
+    expect(saved()).toBe("hermes-light");
+
+    await fetch(`${url}/cc/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ theme: "hermes-flight-director" }) });
+    await page.close();
+  });
+
   test("choosing Other, by click or by its number key, opens a full-width field that takes the typing", async () => {
     for (const view of engine!.feed()) if (view.status === "pending") engine!.dismiss(view.id, {});
     const id = await ask({

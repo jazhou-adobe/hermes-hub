@@ -40,7 +40,7 @@ Two files in this folder are **not** in the manifest and are written here:
 
 ## Local additions (Hub-only)
 
-Made here for issue #84 and kept here on purpose: they are not going to the master, so a re-copy from the master drops them and they must be carried over by hand: the `spark` icon in `preview/hermes-icons.json` and the icon list in `components/navigation-and-chrome.md`, and the Sparks blueprint (and Sparks in the shared side nav) in `patterns/command-center-blueprints.md`. Listed in `web/preview/GAPS.md` under Sparks.
+Made here for issue #84 and kept here on purpose: they are not going to the master, so a re-copy from the master drops them and they must be carried over by hand: the `spark` and `theme` icons in `preview/hermes-icons.json` and the icon list in `components/navigation-and-chrome.md`, and the Sparks blueprint (and Sparks in the shared side nav) in `patterns/command-center-blueprints.md`. Listed in `web/preview/GAPS.md` under Sparks.
 
 ## CSS import order
 

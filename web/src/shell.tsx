@@ -10,16 +10,49 @@ import { isTextField, KeyMapDialog, showKeyMap } from "./keys.tsx";
 import { Log } from "./log/Log.tsx";
 import { linkClick, navigate, parseRoute, usePath } from "./router.ts";
 import { CaptureDialog } from "./sparks/Capture.tsx";
-import { Settings } from "./settings/Settings.tsx";
+import { Settings, THEME_NAMES } from "./settings/Settings.tsx";
 import { SparkPage } from "./sparks/SparkPage.tsx";
 import { Sparks } from "./sparks/Sparks.tsx";
-import { dismissToast, openRound, useStore, type Toast } from "./store.ts";
+import { THEMES } from "../../src/settings.ts";
+import { saveSettings } from "./api.ts";
+import { announce, applySettings, dismissToast, openRound, useStore, type Toast } from "./store.ts";
 
 const TOAST_BADGE: Record<Exclude<Toast["kind"], "handoff" | "spark">, { word: string; tone: string }> = {
   new: { word: "New Round", tone: "pending" },
   lock: { word: "Lock in 15 s", tone: "warning" },
   suggestion: { word: "Suggestion ready", tone: "info" },
 };
+
+/**
+ * The app bar's quick theme toggle: steps to the next theme in Settings' order and saves it as Settings › Appearance
+ * does (the Hub keeps it, so every device follows). Refused while the Hub is unreachable; a failed save puts the theme back.
+ */
+function ThemeToggle() {
+  const settings = useStore((s) => s.settings);
+  const live = useStore((s) => s.connection === "live");
+  const next = THEMES[(THEMES.indexOf(settings.theme) + 1) % THEMES.length]!;
+  const label = `Theme: ${THEME_NAMES[settings.theme]}. Switch to ${THEME_NAMES[next]}`;
+  function toggle() {
+    const previous = settings;
+    applySettings({ ...settings, theme: next });
+    saveSettings({ theme: next })
+      .then(applySettings)
+      .catch(() => {
+        applySettings(previous);
+        announce(`Theme not saved · still ${THEME_NAMES[previous.theme]}`);
+      });
+  }
+  return (
+    <span className="hh-tooltip-anchor">
+      <button type="button" className="hh-icon-button" data-variant="ghost" aria-label={label} aria-describedby="tip-theme" disabled={!live} onClick={toggle}>
+        <Icon name="theme" />
+      </button>
+      <span className="hh-tooltip" role="tooltip" id="tip-theme">
+        {THEME_NAMES[settings.theme]} · switch to {THEME_NAMES[next]}
+      </span>
+    </span>
+  );
+}
 
 function ConnectionValue() {
   const connection = useStore((s) => s.connection);
@@ -246,6 +279,7 @@ export function App() {
         ) : null}
         <span className="hh-app-bar-spacer"></span>
         <ConnectionValue />
+        <ThemeToggle />
         <span className="hh-tooltip-anchor">
           <button type="button" className="hh-icon-button" data-variant="ghost" aria-label="Keyboard shortcuts" aria-describedby="tip-keys" onClick={showKeyMap}>
             <Icon name="keyboard" />

@@ -2018,6 +2018,17 @@ html[data-theme="hermes-flight-director"] .hh-app-bar .hh-live-value[data-live='
   border-color: transparent;
 }
 
+/* Gap: a tooltip opens above its anchor, which in the app bar is off the top of the screen; there it opens below. Past
+   the spacer the buttons sit at the bar's end, so their tooltips align to the button's end edge instead of centring. */
+.hh-app-bar .hh-tooltip {
+  top: calc(100% + var(--hh-space-2));
+  bottom: auto;
+}
+.hh-app-bar-spacer ~ .hh-tooltip-anchor .hh-tooltip {
+  inset-inline: auto 0;
+  transform: none;
+}
+
 /* Default buttons: the secondary fill is the boundary; hover still draws the edge, pressed keeps its heavy one. */
 .hh-button:not([data-variant], [aria-pressed='true'], :hover) {
   border-color: transparent;

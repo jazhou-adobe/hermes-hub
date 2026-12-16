@@ -46,6 +46,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 - **Feed counts** ("N Rounds in the Feed · arrival order") sit in the app bar beside Pending while the Feed is open.
 - **Feed counts** count a pending Revision as one Round.
 - **Layout switch** in the Feed head: **Two columns** (the default; from 64rem each Question's prompt sits beside its answer) or **Wide** (the answer, options or text field sits below the prompt at full width). The choice is kept per browser.
+- **Theme toggle** in the app bar, before Keyboard shortcuts: one button that steps to the next theme in the order Settings › Appearance lists them (Flight Director 2169, Dark, Light). Its label and tooltip name the current theme and the next one. It saves the theme as Settings does, so every device follows; it is disabled while the Hub is unreachable, and a failed save puts the theme back.
 - **The side nav** hides and shows from the app-bar toggle or `[`. The choice is kept per browser. Hidden, the page takes the full width. It gains a **Design Reviews** entry, under Triage.
 
 ## Revisions in the Feed

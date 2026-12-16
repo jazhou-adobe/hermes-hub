@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { HubSettings, Palette, Theme } from "../../../src/settings.ts";
+import { THEMES, type HubSettings, type Palette, type Theme } from "../../../src/settings.ts";
 import { fetchConfig, saveSettings, type ConfigView } from "../api.ts";
 import { copy } from "../feed/Round.tsx";
 import { hhmm } from "../format.ts";
@@ -8,6 +8,13 @@ import { KeyMapTable } from "../keys.tsx";
 import { formatBytes } from "../log/markdown.ts";
 import { browserPermission, requestPermission, type Permission } from "../notify.ts";
 import { announce, applySettings, useStore } from "../store.ts";
+
+/** The themes' names, as Appearance lists them and the app bar's theme toggle says them. */
+export const THEME_NAMES: Record<Theme, string> = {
+  "hermes-flight-director": "Flight Director 2169",
+  "hermes-dark": "Dark",
+  "hermes-light": "Light",
+};
 
 function Switch({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (on: boolean) => void; hint?: string }) {
   const hintId = hint ? `hint-${label.replace(/\W+/g, "-").toLowerCase()}` : undefined;
@@ -348,9 +355,11 @@ export function Settings() {
                   Theme
                 </label>
                 <select id="theme-select" className="hh-select" value={settings.theme} onChange={(e) => update({ theme: e.target.value as Theme })}>
-                  <option value="hermes-flight-director">Flight Director 2169</option>
-                  <option value="hermes-dark">Dark</option>
-                  <option value="hermes-light">Light</option>
+                  {THEMES.map((t) => (
+                    <option key={t} value={t}>
+                      {THEME_NAMES[t]}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div className="hh-field">
