@@ -114,6 +114,18 @@ _Avoid_: mailbox, queue, outbox
 How recently an Agent last contacted the Hub; it never changes a Round.
 _Avoid_: online, offline, connected
 
+**Running**:
+An Agent session that a running omp process holds right now, as omp's agent mesh reports it; independent of Live / Idle / Gone, so a Gone session can still be Running.
+_Avoid_: alive, online
+
+**Message**:
+Text the Human sends from the Agent roster straight into a Running omp session's conversation; it is not a Round, gets no Answer, and the Hub keeps no copy.
+_Avoid_: chat, ping, prompt
+
+**Connect**:
+The Human asking the Hub, from a Gone (or not yet Running) Agent's card, whether a running omp holds the session now; if one does, the Message composer opens, otherwise the Hub names the resume command.
+_Avoid_: reconnect, attach
+
 ### Design review
 
 **Design Review**:

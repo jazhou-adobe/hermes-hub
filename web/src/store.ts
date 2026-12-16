@@ -371,6 +371,7 @@ function listen(events: EventSource): void {
     set({ rounds: state.rounds.map((r) => (r.id === round_id ? { ...r, draft } : r)), touched: touched(round_id) });
   });
   on("session.forgotten", () => void refreshAgents());
+  on("agents.changed", () => void refreshAgents());
   // Delegation (Advisors): a run refreshes the Round in place, whatever its status.
   on("advisor.started", (data) => {
     const { view } = data as Extract<HubEvent, { type: "advisor.started" }>;

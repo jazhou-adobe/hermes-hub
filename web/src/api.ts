@@ -6,6 +6,8 @@ import type {
   FeedRoundView,
   LogEntry,
   LogFilter,
+  MessageResult,
+  OmpDetection,
   ReviewListEntry,
   ReviewViewerView,
   RoundDetail,
@@ -191,6 +193,22 @@ export async function agentRoster(): Promise<AgentView[]> {
 }
 
 export const forgetAgent = (id: string): Promise<void> => post(`/cc/agents/${encodeURIComponent(id)}/forget`, undefined);
+
+/** Connect: whether a running omp holds the session now; rejects with the reason (and resume command) when none does. */
+export const connectAgent = (id: string): Promise<void> => post(`/cc/agents/${encodeURIComponent(id)}/connect`, undefined);
+
+async function postMessage(path: string, body: string): Promise<MessageResult> {
+  const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ body }) });
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
+
+export const messageAgent = (id: string, body: string): Promise<MessageResult> => postMessage(`/cc/agents/${encodeURIComponent(id)}/message`, body);
+
+/** Detect: running omp instances that are not on the roster (this Mac only). */
+export const detectOmp = (): Promise<OmpDetection> => getJson("/cc/omp");
+
+export const messageOmp = (pid: number, body: string): Promise<MessageResult> => postMessage(`/cc/omp/${pid}/message`, body);
 
 export async function askAdvisor(id: string, input: { advisor: string; brief?: string }): Promise<AdvisorRunView> {
   const res = await fetch(`/cc/rounds/${encodeURIComponent(id)}/advisor`, {

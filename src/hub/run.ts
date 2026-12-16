@@ -11,6 +11,7 @@ import { Engine } from "./engine.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import { createLogger } from "./log.ts";
 import { Notifier, osascriptPoster } from "./notify.ts";
+import { OmpMesh } from "./omp-mesh.ts";
 import { startServer } from "./server.ts";
 
 /** How many ports above the configured one to try before giving up (two Hubs, different folders). */
@@ -70,6 +71,9 @@ export async function runHub(): Promise<number | undefined> {
   const engine = new Engine(db, url, undefined, config, logger);
   engine.setConfigSource(cfgPath);
   engine.start();
+  const mesh = new OmpMesh(undefined, logger);
+  engine.setMesh(mesh);
+  mesh.start();
   const poster = osascriptPoster();
   const notifier = poster ? new Notifier(engine, poster, undefined, logger) : undefined;
   notifier?.start();
@@ -116,6 +120,7 @@ export async function runHub(): Promise<number | undefined> {
     releaseLock(lockPath);
     rmSync(hubJson, { force: true });
     notifier?.stop();
+    mesh.stop();
     engine.stop();
     void server.stop(true);
     db.close();

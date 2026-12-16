@@ -101,6 +101,10 @@ async function jsonBody(req: Request, code: string): Promise<unknown> {
   }
 }
 
+function onlyThisMac(req: Request, server: Server<undefined>): void {
+  if (!isLoopback(server.requestIP(req)?.address)) throw new HubError("forbidden", "Messages to Agents are sent only from the Hub's own Mac");
+}
+
 function forbidAdvisor(req: Request): void {
   if (req.headers.has("Hermes-Advisor")) throw new HubError("advisor_cannot_ask", "an Advisor run cannot ask the Human");
 }
@@ -536,6 +540,33 @@ export async function startServer(
         POST: handle<"/cc/agents/:id/forget">((req) => {
           engine.forget(req.params.id);
           return Response.json({ ok: true });
+        }),
+      },
+      // Messages go only from this Mac: they put text into a coding agent that runs tools (agent-identity spec: Messages).
+      "/cc/agents/:id/connect": {
+        POST: handle<"/cc/agents/:id/connect">(async (req, server) => {
+          onlyThisMac(req, server);
+          return Response.json(await engine.connectAgent(req.params.id));
+        }),
+      },
+      "/cc/agents/:id/message": {
+        POST: handle<"/cc/agents/:id/message">(async (req, server) => {
+          onlyThisMac(req, server);
+          return Response.json(await engine.messageAgent(req.params.id, await jsonBody(req, "invalid_message")));
+        }),
+      },
+      "/cc/omp": {
+        GET: handle(async (req, server) => {
+          onlyThisMac(req, server);
+          return Response.json(await engine.detectOmp());
+        }),
+      },
+      "/cc/omp/:pid/message": {
+        POST: handle<"/cc/omp/:pid/message">(async (req, server) => {
+          onlyThisMac(req, server);
+          const pid = Number(req.params.pid);
+          if (!Number.isSafeInteger(pid) || pid <= 0) throw new HubError("not_found", `no omp with pid ${req.params.pid}`);
+          return Response.json(await engine.messageOmp(pid, await jsonBody(req, "invalid_message")));
         }),
       },
       "/cc/settings": {

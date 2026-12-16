@@ -31,6 +31,11 @@ export const HTTP_STATUS: Record<string, number> = {
   spark_dropped: 409,
   spark_not_dropped: 409,
   invalid_transition: 409,
+  // Messages to Agents (agent-identity spec: Messages)
+  invalid_message: 422,
+  agent_not_running: 409,
+  mesh_unavailable: 503,
+  message_not_delivered: 502,
 };
 
 /** CLI exit codes (transports spec). */

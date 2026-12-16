@@ -66,6 +66,8 @@ import { answerQuestions, lockValue, parseHumanValue, type Locks } from "./answe
 import { callsign, project, resolveCallsigns } from "./callsign.ts";
 import { RESUME } from "../kinds.ts";
 import { noopLogger, type Logger } from "./log.ts";
+import type { AgentMesh } from "./omp-mesh.ts";
+import { MAX_MESSAGE_CHARS, MESSAGE_PREFIX } from "../agent-message.ts";
 
 export type { AdvisorRunView, Suggestion } from "./advisors.ts";
 
@@ -290,6 +292,30 @@ export interface AgentView {
   project: string | null;
   git: { root?: string; branch?: string; head?: string; remote?: string } | null;
   host: string | null;
+  /** The running omp instance holding this session (Running), from omp's agent mesh; null when none does. */
+  omp: { pid: number; status: string; title: string | null } | null;
+}
+
+/** What a Message got back from omp: `injected` into its turn, or `revived` from parked. */
+export interface MessageResult {
+  outcome: string;
+  pid: number;
+}
+
+/** A running omp instance that no session on the roster matches: it has not contacted the Hub, or was Forgotten. */
+export interface DetectedOmp {
+  pid: number;
+  session_id: string;
+  cwd: string | null;
+  project: string | null;
+  title: string | null;
+}
+
+/** Detect (agent-identity spec: Messages): the mesh's state, and the running omp instances off the roster. */
+export interface OmpDetection {
+  state: "connected" | "unavailable" | "unsupported";
+  reason: string | null;
+  peers: DetectedOmp[];
 }
 
 /** One Round at its own URL (`/rounds/<id>`): any status, plus what only the log otherwise shows. */
@@ -334,6 +360,8 @@ export type HubEvent =
   | { type: "round.removed"; round_id: string }
   | { type: "draft.saved"; round_id: string; draft: Draft }
   | { type: "session.forgotten"; session_id: string }
+  /** Which Agent sessions are Running (omp's agent mesh) changed; the roster refetches. */
+  | { type: "agents.changed" }
   /** An Advisor run started on this Round (delegation spec); `view.advisor_runs[0]` is the new run. */
   | { type: "advisor.started"; view: FeedRoundView }
   /** An Advisor run ended (succeeded, failed, timed out or was cancelled). */
@@ -532,6 +560,7 @@ function logFieldsFor(e: HubEvent): Record<string, unknown> {
       return { round_id: e.view.id, callsign: e.view.session.callsign };
     case "session.forgotten":
       return { session_id: e.session_id };
+    case "agents.changed":
     case "settings.changed":
       return {};
     case "preview.hmr":
@@ -539,6 +568,14 @@ function logFieldsFor(e: HubEvent): Record<string, unknown> {
     case "spark":
       return { spark_id: e.id, change: e.change };
   }
+}
+
+/** A Message's text from `{body}`, trimmed; refuses empty and oversized ones. */
+function messageText(input: unknown): string {
+  const text = input && typeof input === "object" && "body" in input ? (input as { body: unknown }).body : undefined;
+  if (typeof text !== "string" || !text.trim()) throw new HubError("invalid_message", "the Message needs some text");
+  if (text.length > MAX_MESSAGE_CHARS) throw new HubError("invalid_message", `a Message holds at most ${MAX_MESSAGE_CHARS} characters`);
+  return text.trim();
 }
 
 export interface Clock {
@@ -734,6 +771,8 @@ export class Engine {
   /** The one running Advisor process per Round, if any (delegation spec). */
   private readonly runningAdvisors = new Map<string, RunningAdvisor>();
   private configStatus: ConfigStatus = { path: null, loaded_at: null, error: null, restart_needed: false };
+  private mesh: AgentMesh | null = null;
+  private offMesh: (() => void) | undefined;
 
   constructor(
     private readonly db: Database,
@@ -744,6 +783,13 @@ export class Engine {
     /** Where Revision Contents live (revision-contents spec §3). */
     private readonly contents: string = contentsDir(),
   ) {}
+
+  /** omp's agent mesh, for Running and Messages (agent-identity spec: Messages); without one, neither is offered. */
+  setMesh(mesh: AgentMesh | null): void {
+    this.offMesh?.();
+    this.mesh = mesh;
+    this.offMesh = mesh?.onChange(() => this.emit([{ type: "agents.changed" }]));
+  }
 
   /** Records where `config.toml` was loaded from at start (shown read-only in Settings). */
   setConfigSource(path: string): void {
@@ -797,6 +843,7 @@ export class Engine {
   }
 
   stop(): void {
+    this.offMesh?.();
     clearTimeout(this.timer);
     this.timer = undefined;
   }
@@ -1872,7 +1919,88 @@ export class Engine {
       project: project(r),
       git: r.git && JSON.parse(r.git),
       host: r.host,
+      omp: this.running(r.session_key),
     }));
+  }
+
+  private running(sessionKey: string): AgentView["omp"] {
+    const peer = this.mesh?.peerFor(sessionKey);
+    return peer ? { pid: peer.pid, status: peer.status, title: peer.title } : null;
+  }
+
+  private rosterSession(sessionId: string): { session_key: string; kind: string } {
+    const row = this.db
+      .query<{ session_key: string; kind: string }, [string]>("SELECT session_key, kind FROM sessions WHERE id = ? AND forgotten_at IS NULL")
+      .get(sessionId);
+    if (!row) throw new HubError("not_found", `no session ${sessionId}`);
+    return row;
+  }
+
+  private async meshFor(): Promise<AgentMesh> {
+    if (!this.mesh) throw new HubError("mesh_unavailable", "omp's agent mesh is not available to this Hub");
+    const state = await this.mesh.connect();
+    if (state.state !== "connected") throw new HubError("mesh_unavailable", `omp's agent mesh is not available: ${state.reason}`);
+    return this.mesh;
+  }
+
+  private notRunning(row: { session_key: string; kind: string }): HubError {
+    const resume = RESUME[row.kind]?.(row.session_key) ?? null;
+    return new HubError("agent_not_running", resume ? `no running omp holds this session; resume it with ${resume}` : "no running omp holds this session", {
+      resume,
+    });
+  }
+
+  /** Connect (agent-identity spec: Messages): checks now whether a running omp holds the session. */
+  async connectAgent(sessionId: string): Promise<NonNullable<AgentView["omp"]>> {
+    const row = this.rosterSession(sessionId);
+    await this.meshFor();
+    const running = this.running(row.session_key);
+    if (!running) throw this.notRunning(row);
+    return running;
+  }
+
+  /** Sends the Human's Message into the running omp session's conversation; it is not a Round and is not kept. */
+  async messageAgent(sessionId: string, input: unknown): Promise<MessageResult> {
+    const text = messageText(input);
+    const row = this.rosterSession(sessionId);
+    const mesh = await this.meshFor();
+    const peer = mesh.peerFor(row.session_key);
+    if (!peer) throw this.notRunning(row);
+    return this.sendMessage(mesh, peer.pid, text, { session_id: sessionId });
+  }
+
+  /** Detect: the running omp instances whose session is not on the roster, connecting to the mesh now if needed. */
+  async detectOmp(): Promise<OmpDetection> {
+    if (!this.mesh) return { state: "unavailable", reason: "omp's agent mesh is not available to this Hub", peers: [] };
+    const state = await this.mesh.connect();
+    if (state.state !== "connected") return { state: state.state, reason: state.reason, peers: [] };
+    const onRoster = new Set(
+      this.db
+        .query<{ session_key: string }, []>("SELECT session_key FROM sessions WHERE forgotten_at IS NULL")
+        .all()
+        .map((r) => r.session_key),
+    );
+    const peers = this.mesh
+      .list()
+      .filter((p) => !onRoster.has(p.sessionId))
+      .sort((a, b) => (a.project ?? a.cwd ?? "").localeCompare(b.project ?? b.cwd ?? "") || a.pid - b.pid)
+      .map((p) => ({ pid: p.pid, session_id: p.sessionId, cwd: p.cwd, project: p.project, title: p.title }));
+    return { state: "connected", reason: null, peers };
+  }
+
+  /** A Message to a Detected omp, by its pid. */
+  async messageOmp(pid: number, input: unknown): Promise<MessageResult> {
+    const text = messageText(input);
+    const mesh = await this.meshFor();
+    if (!mesh.list().some((p) => p.pid === pid)) throw new HubError("agent_not_running", `no running omp has pid ${pid}`, { resume: null });
+    return this.sendMessage(mesh, pid, text, {});
+  }
+
+  private async sendMessage(mesh: AgentMesh, pid: number, text: string, fields: { session_id?: string }): Promise<MessageResult> {
+    const receipt = await mesh.send(pid, `${MESSAGE_PREFIX}\n\n${text}`);
+    this.logger.log("info", "agent.message", { ...fields, pid, outcome: receipt.outcome });
+    if (receipt.outcome === "failed") throw new HubError("message_not_delivered", receipt.error ?? "omp did not take the Message");
+    return { outcome: receipt.outcome, pid };
   }
 
   /** Forget: cancels the Agent's pending Rounds and hides it from the roster until it next contacts the Hub. */

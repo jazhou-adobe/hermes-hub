@@ -1,6 +1,7 @@
-import { useRef, useState, type KeyboardEvent } from "react";
-import type { AgentView, FeedRoundView } from "../../../src/hub/engine.ts";
-import { forgetAgent } from "../api.ts";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { MAX_MESSAGE_CHARS } from "../../../src/agent-message.ts";
+import type { AgentView, DetectedOmp, FeedRoundView, MessageResult, OmpDetection } from "../../../src/hub/engine.ts";
+import { connectAgent, detectOmp, forgetAgent, messageAgent, messageOmp } from "../api.ts";
 import { Callsign, copy } from "../feed/Round.tsx";
 import { countdown, hhmm, hhmmss, KIND_BADGE, KIND_NAMES, nextDeadline, plural, projectLabel } from "../format.ts";
 import { Icon } from "../icons.tsx";
@@ -36,12 +37,144 @@ function CopyButton({ text, label }: { text: string; label: string }) {
   );
 }
 
+/** Messages go only from the Hub's own Mac (agent-identity spec: Messages). */
+const ON_THIS_MAC = ["127.0.0.1", "localhost", "[::1]", "::1"].includes(location.hostname);
+
+/** Who a Message goes to: a roster Agent or a Detected omp. */
+interface MessageTarget {
+  name: string;
+  pid: number | null;
+  send: (body: string) => Promise<MessageResult>;
+}
+
+function folderOf(path: string | null): string {
+  return path?.split("/").filter(Boolean).pop() ?? "omp";
+}
+
+/**
+ * Detect (agent-identity spec: Messages): the running omp instances on this Mac whose session is not on the roster, so
+ * the Human can Message one that never asked the Hub anything. Refreshes whenever the roster does; Detect checks now.
+ */
+function DetectedOmps({ agents, onMessage }: { agents: AgentView[]; onMessage: (t: MessageTarget) => void }) {
+  const [detection, setDetection] = useState<OmpDetection | null>(null);
+  const [detecting, setDetecting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  function detect() {
+    setDetecting(true);
+    detectOmp()
+      .then((d) => {
+        setDetection(d);
+        setError(null);
+      })
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setDetecting(false));
+  }
+
+  // The roster changes when an omp starts, stops or first calls the Hub (`agents.changed`, new Rounds).
+  useEffect(detect, [agents]);
+
+  const peers = detection?.peers ?? [];
+  return (
+    <section className="hh-stack" aria-labelledby="detected-h">
+      <div className="hh-page-head">
+        <h2 className="hh-heading-md" id="detected-h">
+          Running omp, not on the roster <span className="hh-mono">· {peers.length}</span>
+        </h2>
+        <button type="button" className="hh-button" data-size="sm" disabled={detecting} onClick={detect}>
+          <Icon name="refresh" /> {detecting ? "Detecting…" : "Detect"}
+        </button>
+      </div>
+      {error ? (
+        <p className="hh-error" role="alert">
+          Not detected · {error}
+        </p>
+      ) : detection && detection.state !== "connected" ? (
+        <p className="hh-body-sm" role="status">
+          omp's agent mesh is {detection.state}: {detection.reason}
+        </p>
+      ) : detection && peers.length === 0 ? (
+        <p className="hh-body-sm" role="status">
+          Every running omp on this Mac is on the roster.
+        </p>
+      ) : null}
+      {peers.length ? (
+        <ul className="hh-agent-roster" aria-label={`Running omp, not on the roster · ${peers.length}`} data-density="compact">
+          {peers.map((p) => (
+            <DetectedCard key={p.pid} peer={p} onMessage={onMessage} />
+          ))}
+        </ul>
+      ) : null}
+    </section>
+  );
+}
+
+function DetectedCard({ peer, onMessage }: { peer: DetectedOmp; onMessage: (t: MessageTarget) => void }) {
+  const name = `OMP·${folderOf(peer.project ?? peer.cwd)}`;
+  return (
+    <li className="hh-agent-card" data-state="live">
+      <div className="hh-agent-card-head">
+        <Callsign name={name} />
+        <span className="hh-badge">Not on the roster</span>
+      </div>
+      <dl className="hh-dl">
+        {peer.title ? (
+          <>
+            <dt>Title</dt>
+            <dd>{peer.title}</dd>
+          </>
+        ) : null}
+        <dt>Process</dt>
+        <dd className="hh-mono-sm">Running · omp pid {peer.pid}</dd>
+        {peer.cwd ? (
+          <>
+            <dt>Where</dt>
+            <dd className="hh-mono-sm">{peer.cwd}</dd>
+          </>
+        ) : null}
+        <dt>Session</dt>
+        <dd>
+          <span className="hh-row">
+            <span className="hh-mono-sm">{short(peer.session_id)}</span>
+            <CopyButton text={peer.session_id} label={`Copy session id of ${name} (pid ${peer.pid})`} />
+          </span>
+        </dd>
+      </dl>
+      <div className="hh-row">
+        <button
+          type="button"
+          className="hh-button"
+          data-size="sm"
+          aria-haspopup="dialog"
+          aria-label={`Message ${name} (pid ${peer.pid})`}
+          onClick={() => onMessage({ name, pid: peer.pid, send: (body) => messageOmp(peer.pid, body) })}
+        >
+          <Icon name="send" /> Message
+        </button>
+      </div>
+    </li>
+  );
+}
+
 function short(s: string): string {
   return s.length > 12 ? `${s.slice(0, 8)}…` : s;
 }
 
-function AgentCard({ agent, onForget }: { agent: AgentView; onForget: (a: AgentView) => void }) {
+function AgentCard({ agent, onForget, onMessage }: { agent: AgentView; onForget: (a: AgentView) => void; onMessage: (a: AgentView) => void }) {
   const [why, setWhy] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [connectError, setConnectError] = useState<string | null>(null);
+  // Live or Idle with a running omp: Message. Gone, or not seen running: Connect checks now, then opens the same composer.
+  const direct = agent.omp !== null && agent.liveness !== "gone";
+
+  function connect() {
+    setConnecting(true);
+    setConnectError(null);
+    connectAgent(agent.id)
+      .then(() => onMessage(agent))
+      .catch((err: unknown) => setConnectError(err instanceof Error ? err.message : String(err)))
+      .finally(() => setConnecting(false));
+  }
   const where = [agent.host, agent.cwd, agent.git?.branch].filter(Boolean).join(" · ");
   const d = agent.detection;
   return (
@@ -65,6 +198,8 @@ function AgentCard({ agent, onForget }: { agent: AgentView; onForget: (a: AgentV
         </dd>
         <dt>Last seen</dt>
         <dd className="hh-mono-sm">{hhmmss(agent.last_seen)}</dd>
+        <dt>Process</dt>
+        <dd className="hh-mono-sm">{agent.omp ? `Running · omp pid ${agent.omp.pid}${agent.omp.title ? ` · ${agent.omp.title}` : ""}` : "Not running"}</dd>
         {where ? (
           <>
             <dt>Where</dt>
@@ -185,7 +320,23 @@ function AgentCard({ agent, onForget }: { agent: AgentView; onForget: (a: AgentV
           ) : null}
         </dl>
       </details>
+      {connectError ? (
+        <p className="hh-error" role="alert">
+          Not connected · {connectError}
+        </p>
+      ) : null}
       <div className="hh-row">
+        {ON_THIS_MAC ? (
+          direct ? (
+            <button type="button" className="hh-button" data-size="sm" aria-haspopup="dialog" aria-label={`Message ${agent.callsign}`} onClick={() => onMessage(agent)}>
+              <Icon name="send" /> Message
+            </button>
+          ) : (
+            <button type="button" className="hh-button" data-size="sm" aria-label={`Connect to ${agent.callsign}`} disabled={connecting} onClick={connect}>
+              <Icon name="signal" /> {connecting ? "Connecting…" : "Connect"}
+            </button>
+          )
+        ) : null}
         <button type="button" className="hh-button" data-size="sm" aria-haspopup="dialog" aria-label={`Forget ${agent.callsign}`} onClick={() => onForget(agent)}>
           <Icon name="trash" /> Forget
         </button>
@@ -355,6 +506,13 @@ export function Agents() {
   const [forgotten, setForgotten] = useState<{ agents: AgentView[]; at: string; rounds: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
+  const messageDialog = useRef<HTMLDialogElement>(null);
+  const messageOpener = useRef<HTMLElement | null>(null);
+  const [messaging, setMessaging] = useState<MessageTarget | null>(null);
+  const [body, setBody] = useState("");
+  const [sending, setSending] = useState(false);
+  const [messageError, setMessageError] = useState<string | null>(null);
+  const [sent, setSent] = useState<{ name: string; at: string; outcome: string } | null>(null);
   const keep = useRef<HTMLButtonElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const tabs = useRef<Record<"roster" | "lanes", HTMLButtonElement | null>>({ roster: null, lanes: null });
@@ -392,6 +550,44 @@ export function Agents() {
       }
       if (failed.length) setError(failed.join("; "));
     });
+  }
+
+  function askMessage(target: MessageTarget) {
+    messageOpener.current = document.activeElement as HTMLElement;
+    setMessaging(target);
+    setMessageError(null);
+    messageDialog.current?.showModal();
+  }
+
+  function onMessageClose() {
+    setMessaging(null);
+    setMessageError(null);
+    const back = messageOpener.current;
+    messageOpener.current = null;
+    if (back?.isConnected) back.focus();
+  }
+
+  async function send(e: FormEvent) {
+    e.preventDefault();
+    const target = messaging;
+    if (!target || sending) return;
+    if (!body.trim()) {
+      setMessageError("Write the Message first.");
+      return;
+    }
+    setSending(true);
+    setMessageError(null);
+    try {
+      const result = await target.send(body);
+      setSent({ name: target.name, at: new Date().toISOString(), outcome: result.outcome });
+      setBody("");
+      messageDialog.current?.close();
+      announce(`Message sent to ${target.name}`);
+    } catch (err) {
+      setMessageError(`Not sent · ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSending(false);
+    }
   }
 
   function onTabKey(e: KeyboardEvent) {
@@ -456,6 +652,17 @@ export function Agents() {
                 </div>
               </div>
             ) : null}
+            {sent ? (
+              <div className="hh-alert" data-tone="info" role="status">
+                <span className="hh-badge" data-tone="success">
+                  <Icon name="check" /> Sent
+                </span>
+                <strong>
+                  Message sent to {sent.name} at {hhmm(sent.at)}
+                </strong>
+                <div className="hh-body-sm">{sent.outcome === "revived" ? "omp woke the parked session with it." : "omp put it into the session's conversation."} It is not kept in the Hub.</div>
+              </div>
+            ) : null}
             {error ? (
               <p className="hh-error" role="alert">
                 <span className="hh-badge" data-tone="destructive">
@@ -472,15 +679,76 @@ export function Agents() {
             ) : (
               <ul className="hh-agent-roster" aria-label={`Agents · ${agents.length}`} data-density="compact">
                 {agents.map((a) => (
-                  <AgentCard key={a.id} agent={a} onForget={(agent) => askForget([agent])} />
+                  <AgentCard
+                    key={a.id}
+                    agent={a}
+                    onForget={(agent) => askForget([agent])}
+                    onMessage={(agent) => askMessage({ name: agent.callsign, pid: agent.omp?.pid ?? null, send: (body) => messageAgent(agent.id, body) })}
+                  />
                 ))}
               </ul>
             )}
+            {ON_THIS_MAC ? <DetectedOmps agents={agents} onMessage={askMessage} /> : null}
           </>
         ) : (
           <Lanes agents={agents} rounds={rounds} />
         )}
       </div>
+      <dialog ref={messageDialog} className="hh-dialog" aria-labelledby="message-h" aria-describedby="message-d" onClose={onMessageClose}>
+        <form onSubmit={(e) => void send(e)}>
+          <div className="hh-overlay-head">
+            <h2 className="hh-heading-md" id="message-h">
+              Message {messaging?.name ?? ""}
+            </h2>
+            <button type="button" className="hh-icon-button" data-variant="ghost" aria-label="Close" onClick={() => messageDialog.current?.close()}>
+              <Icon name="x" />
+            </button>
+          </div>
+          <div className="hh-overlay-body hh-stack">
+            <p className="hh-body-sm" id="message-d">
+              Goes straight into the running omp session{messaging?.pid ? ` (pid ${messaging.pid})` : ""}, as from you. It is not a Round: no Answer comes back, and the Hub keeps no copy.
+            </p>
+            <div className="hh-field">
+              <label className="hh-label" htmlFor="message-body">
+                Message
+              </label>
+              <textarea
+                className="hh-textarea"
+                id="message-body"
+                rows={5}
+                maxLength={MAX_MESSAGE_CHARS}
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+                    e.preventDefault();
+                    e.currentTarget.form?.requestSubmit();
+                  }
+                }}
+                aria-invalid={messageError ? true : undefined}
+                aria-describedby={messageError ? "message-hint message-err" : "message-hint"}
+                aria-keyshortcuts="Meta+Enter Control+Enter"
+              />
+              <p className="hh-hint" id="message-hint">
+                ⌘↵ sends.
+              </p>
+            </div>
+            {messageError ? (
+              <p className="hh-error" id="message-err" role="alert">
+                {messageError}
+              </p>
+            ) : null}
+          </div>
+          <div className="hh-overlay-foot">
+            <button type="button" className="hh-button" data-variant="ghost" onClick={() => messageDialog.current?.close()}>
+              Cancel <kbd className="hh-kbd" aria-hidden="true">Esc</kbd>
+            </button>
+            <button type="submit" className="hh-button" data-variant="primary" disabled={sending}>
+              <Icon name="send" /> {sending ? "Sending…" : "Send"}
+            </button>
+          </div>
+        </form>
+      </dialog>
       <dialog
         ref={dialog}
         className="hh-dialog"

@@ -85,6 +85,17 @@ The callsign is **`KIND·label`**, where KIND is `CLAUDE`, `CODEX`, `CURSOR`, `C
 - **The triage bay** stays in arrival order, with filter chips by callsign and by project (git root).
 - **The Agent roster** lists sessions. **Forget** hides a session until it next calls `POST /v1/sessions`. **Forget N Gone** does the same for every Gone session at once.
 
+## Messages (omp only)
+
+The Human can send a **Message** into a **Running** omp session from its roster card. A Message is not a Round: no Answer, no log entry, no copy kept (only a `agent.message` log line with the outcome, never the text).
+
+- **Running** comes from omp's agent mesh: the omp daemon (`$OMP_DAEMON_DIR`, else `~/.omp/run/daemon`) runs one global `agents` unit that every running omp joins with its pid and session id. The Hub attaches to it at start (`src/hub/omp-mesh.ts`), never starts the daemon, retries every 5 s while it is away, and never publishes a state, so it is not among omp's peers. A session is Running when a mesh peer's session id equals its session key (`PI_SESSION_ID`).
+- **The protocol is omp's internal one** (daemon protocol 1, mesh version 3, read from omp 19.6). Anything else reports `mesh_unavailable` with the version; Rounds are unaffected.
+- **Delivery:** `agent://<pid>` semantics: the text goes to that instance's main agent, opened by the line `The Human, from the Hermes Hub Command Center:`. omp's receipt comes back: `injected` (into its conversation) or `revived` (a parked session woken); `failed` becomes `message_not_delivered` with omp's reason (for example its limit of 20 messages per 10 minutes from one sender until someone types). A message an omp sends to the Hub is refused at once.
+- **The card:** Live or Idle and Running → **Message**. Gone, or not Running → **Connect**, which checks now (connecting to the mesh if needed) and opens the composer when Running, else shows `agent_not_running` with the resume handle (`omp --resume <id>`).
+- **Detect:** below the roster, **Running omp, not on the roster** lists every running omp on the mesh whose session is not on the roster (it never called the Hub, or was Forgotten), with its title, folder, pid and session id, and a **Message** button addressed by pid. It refreshes with the roster; **Detect** checks now. `GET /cc/omp` returns `{state, reason, peers}`, where `state` is `connected`, `unavailable` or `unsupported`; `POST /cc/omp/:pid/message {body}` sends, or answers `agent_not_running` once that pid has left.
+- **This Mac only:** `POST /cc/agents/:id/connect`, `POST /cc/agents/:id/message {body}` and the two Detect endpoints refuse other devices with `forbidden`, and the Command Center hides the buttons and the Detect list there. A Message is at most 16 000 characters.
+
 ## Auto-ask rule key (delegation)
 
 A rule matches on **kind + project**, where the project is the git root, or the cwd when there is no git. A **label** can optionally narrow the match. Rules therefore survive new sessions and label changes. Advisors run in the session's latest cwd.
