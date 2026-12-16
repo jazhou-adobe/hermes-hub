@@ -3,7 +3,7 @@ import type { SparkAgent } from "../../../src/spark-handoff.ts";
 import { Icon, type IconName } from "../icons.tsx";
 
 const STATUS: Record<SparkStatus, { word: string; tone?: string; icon: IconName }> = {
-  captured: { word: "Captured", tone: "info", icon: "file" },
+  captured: { word: "Captured", tone: "info", icon: "spark" },
   handed_off: { word: "Handed off", tone: "success", icon: "send" },
   dropped: { word: "Dropped", icon: "x" },
 };

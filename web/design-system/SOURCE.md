@@ -38,6 +38,10 @@ Two files in this folder are **not** in the manifest and are written here:
 4. **No world CSS inlining.** The world stylesheet is imported unlayered, as the adoption skill describes (the master inlines it from `app/layout.tsx` only for `next dev`).
 5. **Answered log day groups as sections.** The master's log blueprint groups one table by day with `tr.hh-answered-log-day` rows; the Hub keeps one `section` with an `h2` and its own table per day (and one ranked table for search results), so the day headings stay in the page outline. No CSS is involved.
 
+## Local additions (not yet in the master)
+
+Made here ahead of the master, for issue #84; a re-copy drops them unless the master has taken them: the `spark` icon in `preview/hermes-icons.json` and the icon list in `components/navigation-and-chrome.md`, and the Sparks blueprint (and Sparks in the shared side nav) in `patterns/command-center-blueprints.md`. Listed in `web/preview/GAPS.md` under Sparks.
+
 ## CSS import order
 
 1. `tokens/themes.css`

@@ -279,7 +279,7 @@ export function App() {
               <span className="hh-visually-hidden"> in review</span>
             </span>
           </NavLink>
-          <NavLink to="/sparks" icon="file" current={route.name === "sparks" || route.name === "spark"}>
+          <NavLink to="/sparks" icon="spark" current={route.name === "sparks" || route.name === "spark"}>
             Sparks
             <span className="hh-side-nav-count">
               {captured}

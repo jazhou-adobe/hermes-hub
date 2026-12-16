@@ -2,7 +2,7 @@
 
 Desktop-first page recipes for the Command Center. Each blueprint lists its purpose, regions, density, states and keyboard path. Separating components from task-level patterns follows GOV.UK and Carbon ([mature-design-system-references.md §6](../research/mature-design-system-references.md#6-patterns-and-page-templates)). Phone blueprints are in [phone-blueprints.md](phone-blueprints.md) and system states in [system-blueprints.md](system-blueprints.md); the Hub's Phase 1 uses neither the phone blueprints nor sign-in (it is local only), and they stay as references.
 
-Shared chrome on every page: skip link → `.hh-app-bar` (Hub name, "Pending · N", `.hh-connection`, `?` hints, settings) → `.hh-app-shell` with `.hh-side-nav` (Feed, Answered log, Agents, Settings) beside `main` ([navigation-and-chrome.md](../components/navigation-and-chrome.md), [feed-widgets.md](../components/feed-widgets.md)). Toasts stack in `.hh-toast-region[data-placement="top"]` under the app bar.
+Shared chrome on every page: skip link → `.hh-app-bar` (Hub name, "Pending · N", `.hh-connection`, `?` hints, settings) → `.hh-app-shell` with `.hh-side-nav` (Feed, Sparks, Answered log, Agents, Settings) beside `main` ([navigation-and-chrome.md](../components/navigation-and-chrome.md), [feed-widgets.md](../components/feed-widgets.md)). Toasts stack in `.hh-toast-region[data-placement="top"]` under the app bar.
 
 **Full width.** Pages span the viewport beside the side nav (and, on the Feed, the Feed index). There is no content max-width; only `--hh-layout-measure` caps line length (prose, Question text, the search field). Sticky regions sit at `--hh-layout-sticky-top` below the app bar.
 
@@ -55,6 +55,76 @@ Regions: breadcrumbs ("Feed / r_…"), the Round as a page-scroll Round in its h
 States: pending (answerable), answered (read-only values and who set each, notes, delivery), dismissed or redirected (the note or message), expired or cancelled (Outcome sentence, any unsent Draft), superseded ("Replaced by r_… · Open r_…"), not found ("No Round r_xxxx on this Hub" + link to the log), Agent gone (banner: "CALLSIGN is gone · Answer is kept for its next poll").
 
 Density: default; Questions never compact.
+
+## Sparks
+
+Purpose: hold the Human's own one-line ideas (Sparks) until one is worth handing to a coding agent, then copy it out as an agent command or markdown and keep a record of each copy. Two pages, `/sparks` and `/sparks/<id>`, plus a capture dialog reachable from any page. Side nav entry with the `spark` icon and a `.hh-side-nav-count` of Captured Sparks.
+
+Statuses, each a `.hh-badge` with its word and icon: **Captured** (info tone, `spark`), **Handed off** (success tone, `send`), **Dropped** (no tone, `x`).
+
+### Sparks list
+
+Regions:
+
+| Region | Component | Notes |
+|---|---|---|
+| Page head | `.hh-page-head` | "Sparks" `h1`; a `role="status"` mono line "N Sparks · N Captured · newest captured first" |
+| Offline alert | `.hh-alert[data-tone="destructive"]` | `role="alert"`, "Sparks may be stale", last update time; capture and edits are refused |
+| Capture | `form.hh-card.hh-stack` | One `.hh-row.hh-spark-inline-form`: the `.hh-field.hh-spark-inline-field` "Capture a Spark" (grows) and a primary **Capture** button on the control's baseline; `.hh-hint` "Enter captures it as Captured. Or press `i` on any page."; `.hh-error` with `role="alert"` on a refused capture. Focus stays in the field after Enter |
+| Filter tray | `.hh-tray.hh-filter-tray[data-density="compact"]` | Search field over titles and notes; Status `.hh-chip[aria-pressed]` group (Captured, Handed off, Dropped, each with "· count"; Captured and Handed off on by default); Project chips by folder name (full root in `title`), one at a time; `.hh-filter-tray-actions` with a `role="status"` "Showing N of M" and **Clear filters** (ghost, small) when a filter differs from the default. The URL holds the filters (`?status=…&project=…&q=…`) |
+| List | `.hh-table-wrap[data-density="compact"]` > `table.hh-table` | Focusable `role="region"`, visually hidden caption. Columns: Spark (title link to the Spark page, the search snippet under it with matches marked), Project (folder, mono), Status (badge), Last Handoff (form word and date, or "No Handoff yet"), Captured (mono day and time). Newest captured first |
+
+States:
+
+| State | Treatment |
+|---|---|
+| Loading | Two `.hh-skeleton` lines, `aria-busy="true"` |
+| Empty | `.hh-empty-state`: "No Sparks yet." and what a Spark is; the capture form stays above it |
+| Filtered empty | `.hh-empty-state` "No Sparks match" · "No Spark has every status, project and word you chose." · **Clear filters** |
+| Only Dropped | `.hh-empty-state` "No Sparks match" · "Every Spark is Dropped. Turn on the Dropped chip to see them." |
+| Live | Every change from any tab or device (`spark` event) refreshes the list, the counts and the nav count in place |
+| Offline | The alert above; rows stay |
+
+### Quick capture
+
+`dialog.hh-dialog#capture`, opened by `i` from any page while single keys are on and no other dialog is open; `.hh-overlay-head` ("Capture a Spark", Close `.hh-icon-button`), `.hh-overlay-body` (a line saying it lands as Captured; Title (required) `.hh-input`, "One line. Enter saves."; Note (optional, markdown) `.hh-textarea`, `⌘↵` saves from it; Project (optional) `.hh-select` of the projects, its root under it in a `.hh-hint.hh-mono-sm.hh-spark-root`, or "Handoffs carry no project path."; `.hh-error` with `role="alert"`), `.hh-overlay-foot` (ghost Cancel `Esc`, primary **Capture Spark** `↵`). On capture it closes, clears, returns focus where it was and shows a "Spark captured" toast with Open.
+
+### Spark page
+
+Regions, top to bottom:
+
+| Region | Component | Notes |
+|---|---|---|
+| Breadcrumbs | `nav.hh-breadcrumbs` | "Sparks / title" |
+| Page head | `.hh-page-head` | Title `h1` with **Edit title** (ghost, small); status badge; mono "project · captured day time". Editing swaps in `form.hh-row.hh-spark-inline-form` filling the head row (`.hh-spark-inline-field` "Title", primary **Save title** `↵`, ghost Cancel `Esc`); the `h1` stays, visually hidden |
+| Dropped alert | `.hh-alert[data-tone="info"]` | `role="status"`, Dropped badge, "Set aside day time", "A Dropped Spark is read-only. Restore returns it to Captured; …" |
+| Actions | `.hh-row[role="group"]` "Spark actions" | Captured or Handed off: the **Handoff** menu button (primary), **Set back to Captured** (Handed off only), **Drop** (ghost). Dropped: **Restore** (primary) and **Delete…** (opens the alert dialog). A refused action shows `.hh-error` with `role="alert"` under the row; success is a status announcement |
+| Note and details | `.hh-spark-detail` | One column; from 64rem the note card beside a details column of `--hh-overlay-popover-width` |
+| Note card | `section.hh-card.hh-stack` | `.hh-spark-head`: "Note" `h2` with **Edit note** / **Add a note** (ghost, small, `markdown` icon) at the end; the note as `.hh-prose` markdown within `--hh-layout-measure`, or "No note". Editing: a mono `.hh-textarea` "Note · markdown", `⌘↵` saves and `Esc` cancels; a warning `.hh-alert` "Changed on another device" with Reload when another tab changed the note under the edit |
+| Details card | `section.hh-card.hh-stack` | "Details" `h2`; Project `.hh-select` (saves on change; a root not in `projects.json` stays listed with that note), the root under it in `.hh-spark-root`; `.hh-dl` Status, Captured, Updated, Handoffs |
+| Handoff history | `section.hh-shelf.hh-stack` | "Handoff history · N"; compact `.hh-table` (Copied, Form with its `code` or `markdown` icon, Project), newest first; under each entry a `tr.hh-spark-snapshot-row` with one `colspan` cell holding a `details.hh-detection` (**Show snapshot** / **Hide snapshot**, chevron icon): the title, project and note exactly as copied in a `.hh-dl`, the note in a wrapping `.hh-spark-copy-text` code block. Empty: "No Handoffs yet. Copy the Spark from Handoff to record the first." (Dropped: "Restore the Spark to hand it off.") |
+| Delete dialog | `dialog.hh-dialog[role="alertdialog"]` | "Delete title?" · "It and its Handoff history are removed from this Hub."; **Keep Spark** focused, **Delete Spark** destructive; returns to the list |
+
+### Handoff menu
+
+An [APG menu button](https://www.w3.org/WAI/ARIA/apg/patterns/menu-button/) in a `.hh-menu-anchor`: primary **Handoff** button (`send` and `chevron-down` icons, `aria-haspopup="menu"`, `aria-expanded`). It opens `.hh-spark-handoff-drop`, which holds two parts in a column under the button:
+
+- the `role="menu"` `.hh-menu`, flowing in the drop: **Copy Claude Code command**, **Copy Codex command**, **Copy omp command** (`copy` icon; the agent this browser copied for last leads, with a "Last used" `.hh-badge`), an `.hh-divider`, then **Copy as markdown** (`markdown` icon);
+- under it a `.hh-popover.hh-spark-copy-text` (`role="group"`, widened to `--hh-overlay-dialog-width`) previewing exactly what the highlighted item copies: label "Copies · form", the text in a wrapping `<pre>`, and a hint ("Paste it in a terminal. No `cd`, no flags: the project path is in the text." or "Paste it wherever the work should start.", then "Each copy records a Handoff.").
+
+Keys: `↓`/`↑` on the button opens on the first or last item; in the menu `↓`/`↑`, `Home`/`End`, and a letter jumps to the next item whose agent (or "markdown") starts with it; `Esc` or `Tab` closes and returns focus to the button; a click outside closes it. The preview follows the highlighted item and any edit to the Spark while open.
+
+Choosing an item writes the clipboard inside the click, closes the menu and records the Handoff; a toast says "form copied · Handoff recorded", or "Copied, but the Handoff was not recorded" (warning) with Retry.
+
+**Copy by hand.** When the clipboard is unavailable or refused, `dialog.hh-dialog` "Copy the form" opens instead: a read-only mono `.hh-textarea` with the text selected, "This browser can't write the clipboard here. Copy it with ⌘C (or Ctrl+C).", a `role="status"` line "Recording the Handoff…" / "Handoff recorded." (or `.hh-error` "The Handoff was not recorded." with Retry), and primary **Done**, which returns focus to the Handoff button.
+
+Keyboard path: skip link → page head (Edit title) → actions (Handoff, Set back, Drop) → note (Edit note) → details (Project) → history (Show snapshot per entry). `i` captures from anywhere.
+
+Tokens: `surface-card`, `surface-tray`, `info`, `success`, `warning`, `destructive`, `accent`, `ring`, `layout-measure`, `overlay-popover-width`, `overlay-dialog-width`, `layer-dropdown`, `density-gap`, `icon-size`, `kbd-size`.
+
+Density: the filter tray, the list and the Handoff history compact; the Spark page default.
+
+Glue: the `.hh-spark-*` classes are Hub glue in `web/src/app.css`, each listed in `web/preview/GAPS.md` (Sparks) with what the design should add.
 
 ## Answered log
 
