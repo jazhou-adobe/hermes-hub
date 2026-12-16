@@ -2137,7 +2137,7 @@ export class Engine {
   // ── Answered log (Command Center) ────────────────────────────────────────
 
   /** The FROM and WHERE every log query shares: ended Rounds with the filters combined by AND (pagination aside). */
-  private logSql(filter: LogFilter): { from: string; where: string; params: string[] } {
+  private logSql(filter: LogFilter): { from: string; where: string; params: string[]; search: boolean } {
     const clauses: string[] = ["r.status <> 'pending'"];
     const params: string[] = [];
     if (filter.outcome !== undefined) {
@@ -2174,12 +2174,13 @@ export class Engine {
       params.push(filter.to);
     }
     let from = "rounds r JOIN sessions s ON s.id = r.session_id LEFT JOIN revisions v ON v.round_id = r.id";
-    if (filter.q !== undefined) {
+    const match = filter.q === undefined ? null : ftsWords(filter.q);
+    if (match !== null) {
       from += " JOIN log_fts ON log_fts.round_id = r.id";
       clauses.push("log_fts MATCH ?");
-      params.push(filter.q);
+      params.push(match);
     }
-    return { from, where: clauses.join(" AND "), params };
+    return { from, where: clauses.join(" AND "), params, search: match !== null };
   }
 
   /**
@@ -2187,8 +2188,7 @@ export class Engine {
    * relevance), one page of `limit` entries after `offset` when given.
    */
   log(filter: LogFilter = {}): LogEntry[] {
-    const { from, where, params } = this.logSql(filter);
-    const search = filter.q !== undefined;
+    const { from, where, params, search } = this.logSql(filter);
     type LogRow = LogRowBase & { snippet: string | null };
     const rows = this.db
       .query<LogRow, (string | number)[]>(

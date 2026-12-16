@@ -53,6 +53,18 @@ describe("answered log: free-text search", () => {
     expect(engine.log({ q: "wizardquokka" })).toEqual([]);
   });
 
+  test("quotes, brackets and FTS operators in the search are plain words, never a syntax error", () => {
+    const engine = newEngine();
+    const s = session(engine, "a1");
+    const { round_id } = submit(engine, s, ROUND_WITH_ATTACHMENT);
+    engine.dismiss(round_id, {});
+
+    for (const q of ['"(NEAR AND* col:', "rollback)", '"rollback', "rollback OR", "  "]) expect(() => engine.log({ q })).not.toThrow();
+    expect(engine.log({ q: '"rollback' }).map((e) => e.meta.round_id)).toEqual([round_id]);
+    expect(engine.log({ q: "(rollback)" }).map((e) => e.meta.round_id)).toEqual([round_id]);
+    expect(engine.log({ q: "  " }).map((e) => e.meta.round_id)).toEqual([round_id]);
+  });
+
   test("the matched snippet is returned with <mark> highlights", () => {
     const engine = newEngine();
     const s = session(engine, "a1");
