@@ -102,7 +102,8 @@ Not built here: the "Dev server not responding" panel, which comes with dev-serv
 
 Built from the prototype on branch `prototype/sparks-screens` (variant A, Design Review `dr_0c7xt3s6ratt`). Glue in `web/src/app.css` under "Sparks", tokens only:
 
-- **Inline capture row.** The title field and its Capture button on one line (`.hh-sparks-capture-row`, `.hh-sparks-capture-title`): the button aligns to the field's baseline because the field carries a label above its control, and the field grows. Master should add an inline single-field form (field plus submit) to the form patterns.
+- **Inline single-field form.** The capture title and its Capture button, and the Spark page's title edit with Save title and Cancel, on one line (`.hh-spark-inline-form`, `.hh-spark-inline-field`): the buttons align to the control's baseline because the field carries a label above its control, and the field grows; in the page head the title edit fills the row. Master should add an inline single-field form (field plus submit) and an edit-in-place heading to the form patterns.
 - **Note beside details.** The Spark page puts the note card beside a details column of `--hh-overlay-popover-width` from 64rem (`.hh-spark-detail`). Master should add an object-page blueprint: main card with a facts column.
-- **Long project root.** A project root in `.hh-dl dd` is one unbroken mono word that widens the details column; `.hh-spark-root` breaks it anywhere. Same gap as `.hh-config-source` above.
+- **Card head with a tool.** The note card's heading with Edit note at the end (`.hh-spark-head`); the system has this only as the bay and Feed index heads. Master should add a generic card head.
+- **Long project root.** A project root under the project select is one unbroken mono word that widens the details column; `.hh-spark-root` breaks it anywhere. Same gap as `.hh-config-source` above.
 - **Sparks icon.** The icon set has none; the side nav and the Captured badge use `file` as a stand-in.

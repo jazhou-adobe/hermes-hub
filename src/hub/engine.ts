@@ -340,7 +340,12 @@ export type HubEvent =
   /** The Command Center's live settings changed (from any tab). */
   | { type: "settings.changed"; settings: HubSettings }
   /** A dev server's HMR generation moved (revision-contents spec §7); `upstream` is its origin. */
-  | { type: "preview.hmr"; upstream: string; generation: number };
+  | { type: "preview.hmr"; upstream: string; generation: number }
+  /** A Spark changed (sparks spec: Live updates); every tab refetches what it shows of it. */
+  | { type: "spark"; id: string; change: SparkChange };
+
+/** What happened to a Spark, on the `spark` event. */
+export type SparkChange = "captured" | "edited" | "status" | "deleted";
 
 /** A Spark's status (sparks spec: Status). */
 export type SparkStatus = "captured" | "handed_off" | "dropped";
@@ -383,6 +388,41 @@ export interface SparkList {
 
 const SPARK_TITLE_MAX = 200;
 const SPARK_NOTE_MAX_BYTES = 64 * 1024;
+
+/** A Spark title as stored: one line, 1–200 characters after trimming. */
+function sparkTitle(raw: unknown): string {
+  if (typeof raw !== "string") throw new HubError("invalid_spark", "title is required", { field: "title" });
+  if (/[\r\n]/.test(raw)) throw new HubError("invalid_spark", "title must be one line", { field: "title" });
+  const title = raw.trim();
+  const length = [...title].length;
+  if (length < 1 || length > SPARK_TITLE_MAX) {
+    throw new HubError("invalid_spark", `title must be 1–${SPARK_TITLE_MAX} characters`, { field: "title" });
+  }
+  return title;
+}
+
+/** A Spark note: markdown, at most 64 KiB of UTF-8. */
+function sparkNote(raw: unknown): string {
+  if (typeof raw !== "string") throw new HubError("invalid_spark", "note must be a string", { field: "note" });
+  if (Buffer.byteLength(raw, "utf8") > SPARK_NOTE_MAX_BYTES) {
+    throw new HubError("invalid_spark", "note must be at most 64 KiB of UTF-8", { field: "note" });
+  }
+  return raw;
+}
+
+/** A Spark project: a `projects.json` root, or null. */
+function sparkProject(raw: unknown, projects: readonly string[]): string | null {
+  if (raw !== null && typeof raw !== "string") throw new HubError("invalid_spark", "project must be a path or null", { field: "project" });
+  if (raw !== null && !projects.includes(raw)) throw new HubError("unknown_project", `${raw} is not in projects.json`, { project: raw });
+  return raw;
+}
+
+/** The moves `POST /cc/sparks/<id>/status` makes (sparks spec: Status): Drop, Set back to Captured and Restore. */
+const SPARK_MOVES: Record<SparkStatus, readonly SparkStatus[]> = {
+  captured: ["dropped"],
+  handed_off: ["captured", "dropped"],
+  dropped: ["captured"],
+};
 
 /** A log entry's kind: a plain Round or a Design Review Revision (answered-log spec: Filters). */
 export type LogType = "round" | "revision";
@@ -460,6 +500,8 @@ function logFieldsFor(e: HubEvent): Record<string, unknown> {
       return {};
     case "preview.hmr":
       return { generation: e.generation };
+    case "spark":
+      return { spark_id: e.id, change: e.change };
   }
 }
 
@@ -1250,20 +1292,9 @@ export class Engine {
    */
   captureSpark(input: unknown, projects: readonly string[]): SparkView {
     if (!isObject(input)) throw new HubError("invalid_spark", "the body must be an object with a title", { field: "title" });
-    const { title: rawTitle, note = "", project = null } = input;
-    if (typeof rawTitle !== "string") throw new HubError("invalid_spark", "title is required", { field: "title" });
-    if (/[\r\n]/.test(rawTitle)) throw new HubError("invalid_spark", "title must be one line", { field: "title" });
-    const title = rawTitle.trim();
-    const length = [...title].length;
-    if (length < 1 || length > SPARK_TITLE_MAX) {
-      throw new HubError("invalid_spark", `title must be 1–${SPARK_TITLE_MAX} characters`, { field: "title" });
-    }
-    if (typeof note !== "string") throw new HubError("invalid_spark", "note must be a string", { field: "note" });
-    if (Buffer.byteLength(note, "utf8") > SPARK_NOTE_MAX_BYTES) {
-      throw new HubError("invalid_spark", "note must be at most 64 KiB of UTF-8", { field: "note" });
-    }
-    if (project !== null && typeof project !== "string") throw new HubError("invalid_spark", "project must be a path or null", { field: "project" });
-    if (project !== null && !projects.includes(project)) throw new HubError("unknown_project", `${project} is not in projects.json`, { project });
+    const title = sparkTitle(input.title);
+    const note = sparkNote(input.note === undefined ? "" : input.note);
+    const project = sparkProject(input.project === undefined ? null : input.project, projects);
 
     const now = this.now();
     const row: SparkRow = { id: newSparkId(), title, note, project, status: "captured", captured_at: now, updated_at: now };
@@ -1273,8 +1304,66 @@ export class Engine {
         .run(row.id, row.title, row.note, row.project, row.status, row.captured_at, row.updated_at);
       this.db.query("INSERT INTO sparks_fts (spark_id, title, note) VALUES (?, ?, ?)").run(row.id, row.title, row.note);
     })();
-    this.logger.log("info", "spark.captured", { spark_id: row.id });
+    this.emit([{ type: "spark", id: row.id, change: "captured" }]);
     return { ...row, handoffs: [] };
+  }
+
+  /**
+   * Edit (`PATCH /cc/sparks/<id>`, sparks spec): any of title, note and project; the status stays.
+   * Refused while Dropped. `projects` are the `projects.json` roots, checked only when the project changes,
+   * so a root that left the file stays on the Spark.
+   */
+  editSpark(id: string, input: unknown, projects: readonly string[]): SparkView {
+    const before = this.sparkRow(id);
+    if (before.status === "dropped") throw new HubError("spark_dropped", "Restore the Spark before editing it", { id });
+    if (!isObject(input)) throw new HubError("invalid_spark", "the body must be an object of title, note and project", { field: "title" });
+    const title = "title" in input ? sparkTitle(input.title) : before.title;
+    const note = "note" in input ? sparkNote(input.note) : before.note;
+    const project = "project" in input && input.project !== before.project ? sparkProject(input.project, projects) : before.project;
+    if (title === before.title && note === before.note && project === before.project) return this.spark(id);
+
+    const now = this.now();
+    this.db.transaction(() => {
+      this.db.query("UPDATE sparks SET title = ?, note = ?, project = ?, updated_at = ? WHERE id = ?").run(title, note, project, now, id);
+      this.db.query("UPDATE sparks_fts SET title = ?, note = ? WHERE spark_id = ?").run(title, note, id);
+    })();
+    this.emit([{ type: "spark", id, change: "edited" }]);
+    return this.spark(id);
+  }
+
+  /**
+   * `POST /cc/sparks/<id>/status` `{to}`: Drop (Captured or Handed off → Dropped), Set back to Captured
+   * (Handed off → Captured) and Restore (Dropped → Captured). Every other move is `invalid_transition`;
+   * a Handoff is the only way to Handed off. The Handoff history stays.
+   */
+  setSparkStatus(id: string, input: unknown): SparkView {
+    const to = isObject(input) ? input.to : undefined;
+    if (to !== "captured" && to !== "handed_off" && to !== "dropped") {
+      throw new HubError("invalid_spark", "to must be captured or dropped", { field: "to" });
+    }
+    const { status } = this.sparkRow(id);
+    if (!SPARK_MOVES[status].includes(to)) throw new HubError("invalid_transition", `a ${status} Spark can't move to ${to}`, { from: status, to });
+    this.db.query("UPDATE sparks SET status = ?, updated_at = ? WHERE id = ?").run(to, this.now(), id);
+    this.emit([{ type: "spark", id, change: "status" }]);
+    return this.spark(id);
+  }
+
+  /** `POST /cc/sparks/<id>/delete`: only while Dropped; removes the Spark, its Handoff history and its search entry. */
+  deleteSpark(id: string): { deleted: string } {
+    if (this.sparkRow(id).status !== "dropped") throw new HubError("spark_not_dropped", "Drop the Spark before deleting it", { id });
+    this.db.transaction(() => {
+      this.db.query("DELETE FROM spark_handoffs WHERE spark_id = ?").run(id);
+      this.db.query("DELETE FROM sparks_fts WHERE spark_id = ?").run(id);
+      this.db.query("DELETE FROM sparks WHERE id = ?").run(id);
+    })();
+    this.emit([{ type: "spark", id, change: "deleted" }]);
+    return { deleted: id };
+  }
+
+  private sparkRow(id: string): SparkRow {
+    const row = this.db.query<SparkRow, [string]>("SELECT * FROM sparks WHERE id = ?").get(id);
+    if (!row) throw new HubError("spark_not_found", `no Spark ${id} on this Hub`, { id });
+    return row;
   }
 
   /** `GET /cc/sparks`: every Spark, newest captured first, with its last Handoff and the counts per status. */
@@ -1297,8 +1386,7 @@ export class Engine {
 
   /** `GET /cc/sparks/<id>`: the Spark with its Handoffs, oldest first. */
   spark(id: string): SparkView {
-    const row = this.db.query<SparkRow, [string]>("SELECT * FROM sparks WHERE id = ?").get(id);
-    if (!row) throw new HubError("spark_not_found", `no Spark ${id} on this Hub`, { id });
+    const row = this.sparkRow(id);
     const handoffs = this.db
       .query<SparkHandoff, [string]>("SELECT at, form, agent, title, note, project FROM spark_handoffs WHERE spark_id = ? ORDER BY id")
       .all(id);

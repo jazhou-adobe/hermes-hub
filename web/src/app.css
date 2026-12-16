@@ -1833,15 +1833,34 @@ button.hh-log-calendar-day[data-selected='true'] {
 /* ---------- Sparks (sparks spec, layout A · Pages; web/src/sparks/) ----------
    Gaps the prototype (branch prototype/sparks-screens) filled with glue, listed in web/preview/GAPS.md under "Sparks". */
 
-/* Gap: the inline capture (title field and its button) on one line; the button sits on the field's baseline, not its
-   centre, because the field carries a label above its control. */
-.hh-sparks-capture-row {
+/* Gap: an inline single-field form (the capture title, the Spark page's title edit) on one line; the buttons sit on the
+   control's baseline, not the field's centre, because the field carries a label above its control. */
+.hh-spark-inline-form {
   align-items: end;
 }
 
-.hh-sparks-capture-title {
+.hh-spark-inline-field {
   flex: 1 1 0;
   min-width: calc(var(--hh-overlay-popover-width) / 2);
+}
+
+/* Gap: the title edit takes the head's place: it fills the head row's width instead of sitting beside the badge. */
+.hh-page-head > .hh-spark-inline-form {
+  flex: 1 1 100%;
+}
+
+/* Gap: a card head with its heading at the start and its tool (Edit note) at the end. The system has this only as
+   .hh-strip-bay-head / .hh-feed-index-head, which belong to the bay and the Feed index. */
+.hh-spark-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--hh-space-2) var(--hh-space-4);
+}
+
+.hh-spark-head > * {
+  margin: 0;
 }
 
 /* Gap: the Spark page's note beside a narrow details column from 64rem, like a panel beside its facts. */

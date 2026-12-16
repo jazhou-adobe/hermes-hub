@@ -456,6 +456,21 @@ export async function startServer(
       },
       "/cc/sparks/:id": {
         GET: handle<"/cc/sparks/:id">((req) => Response.json(engine.spark(req.params.id))),
+        PATCH: handle<"/cc/sparks/:id">(async (req) => {
+          const body = await jsonBody(req, "invalid_spark");
+          const roots = (await fileProjects().list()).map((p) => p.root);
+          return Response.json(engine.editSpark(req.params.id, body, roots));
+        }),
+      },
+      "/cc/sparks/:id/status": {
+        POST: handle<"/cc/sparks/:id/status">(async (req) => Response.json(engine.setSparkStatus(req.params.id, await jsonBody(req, "invalid_spark")))),
+      },
+      "/cc/sparks/:id/delete": {
+        POST: handle<"/cc/sparks/:id/delete">((req) => Response.json(engine.deleteSpark(req.params.id))),
+      },
+      // The projects.json roots for a Spark's project select, read fresh (the file /v1/projects serves the CLI).
+      "/cc/projects": {
+        GET: handle(async () => Response.json({ projects: await fileProjects().list() })),
       },
       // The frame URL for a dev-server Revision (revision-contents spec §7): a POST, because it opens a port and mints a token.
       "/cc/previews": {

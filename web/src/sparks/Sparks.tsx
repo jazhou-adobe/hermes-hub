@@ -57,8 +57,8 @@ export function Sparks() {
         </span>
       </div>
       <form className="hh-card hh-stack" aria-label="Capture a Spark" onSubmit={(e) => void capture(e)}>
-        <div className="hh-row hh-sparks-capture-row">
-          <div className="hh-field hh-sparks-capture-title">
+        <div className="hh-row hh-spark-inline-form">
+          <div className="hh-field hh-spark-inline-field">
             <label className="hh-label" htmlFor="cap-title">
               Capture a Spark
             </label>

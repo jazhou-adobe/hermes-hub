@@ -137,6 +137,22 @@ export async function captureSpark(input: { title: string; note?: string; projec
   if (!res.ok) throw new Error(await problemDetail(res));
   return res.json();
 }
+/** Edit any of title, note and project; refused while Dropped. Returns the Spark as stored. */
+export async function editSpark(id: string, input: { title?: string; note?: string; project?: string | null }): Promise<SparkView> {
+  const res = await fetch(`/cc/sparks/${encodeURIComponent(id)}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
+/** Drop, Set back to Captured or Restore. */
+export async function setSparkStatus(id: string, to: "captured" | "dropped"): Promise<SparkView> {
+  const res = await fetch(`/cc/sparks/${encodeURIComponent(id)}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to }) });
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
+/** Delete a Dropped Spark and its Handoff history. */
+export const deleteSpark = (id: string): Promise<void> => post(`/cc/sparks/${encodeURIComponent(id)}/delete`, undefined);
+/** The `projects.json` roots a Spark's project is chosen from. */
+export const projectRoots = async (): Promise<string[]> => (await getJson<{ projects: { root: string }[] }>("/cc/projects")).projects.map((p) => p.root);
 
 export async function saveDraft(id: string, draft: Draft): Promise<void> {
   const res = await fetch(`/cc/rounds/${encodeURIComponent(id)}/draft`, {

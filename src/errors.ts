@@ -28,6 +28,9 @@ export const HTTP_STATUS: Record<string, number> = {
   invalid_spark: 400,
   unknown_project: 400,
   spark_not_found: 404,
+  spark_dropped: 409,
+  spark_not_dropped: 409,
+  invalid_transition: 409,
 };
 
 /** CLI exit codes (transports spec). */

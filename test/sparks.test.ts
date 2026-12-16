@@ -29,11 +29,11 @@ const HUB = "/Users/me/projects/hermes-hub";
 const NAPLANGO = "/Users/me/projects/naplango";
 const PROJECTS = [HUB, NAPLANGO];
 
-function newEngine(): { engine: Engine; clock: FakeClock } {
+function newEngine(): { engine: Engine; clock: FakeClock; db: Database } {
   const db = new Database(":memory:", { strict: true });
   migrate(db);
   const clock = new FakeClock();
-  return { engine: new Engine(db, "http://127.0.0.1:4747", clock), clock };
+  return { engine: new Engine(db, "http://127.0.0.1:4747", clock), clock, db };
 }
 
 function refusal(fn: () => unknown): HubError {
@@ -155,6 +155,228 @@ describe("Sparks: title and note limits", () => {
   });
 });
 
+/**
+ * Records a Handoff straight into `spark_handoffs`, as S3's Handoff menu will: the Spark's values as the
+ * snapshot, and a Captured Spark becomes Handed off.
+ */
+function handOff(db: Database, id: string, at: string, form: "markdown" | "agent_command" = "markdown"): void {
+  db.query(
+    `INSERT INTO spark_handoffs (spark_id, at, form, agent, title, note, project)
+     SELECT id, ?, ?, ?, title, note, project FROM sparks WHERE id = ?`,
+  ).run(at, form, form === "markdown" ? null : "claude", id);
+  db.query("UPDATE sparks SET status = 'handed_off' WHERE id = ?").run(id);
+}
+
+const ftsHits = (db: Database, term: string) =>
+  db.query<{ spark_id: string }, [string]>("SELECT spark_id FROM sparks_fts WHERE sparks_fts MATCH ?").all(term).map((r) => r.spark_id);
+
+describe("Sparks: edit (Engine)", () => {
+  test("title, note and project change on their own; updated_at moves, the status and captured_at stay", () => {
+    const { engine, clock } = newEngine();
+    const spark = engine.captureSpark({ title: "Group Feed Rounds", note: "One section", project: HUB }, PROJECTS);
+    clock.advance(60);
+    const titled = engine.editSpark(spark.id, { title: "  Group Feed Rounds by project " }, PROJECTS);
+    expect(titled).toMatchObject({ title: "Group Feed Rounds by project", note: "One section", project: HUB, status: "captured" });
+    expect(titled.captured_at).toBe("2026-12-16T09:00:00.000Z");
+    expect(titled.updated_at).toBe("2026-12-16T09:01:00.000Z");
+    clock.advance(60);
+    expect(engine.editSpark(spark.id, { note: "## Shape\n\n- per project" }, PROJECTS)).toMatchObject({ title: titled.title, note: "## Shape\n\n- per project", project: HUB });
+    expect(engine.editSpark(spark.id, { project: NAPLANGO }, PROJECTS).project).toBe(NAPLANGO);
+    const cleared = engine.editSpark(spark.id, { note: "", project: null }, PROJECTS);
+    expect(cleared).toMatchObject({ note: "", project: null, updated_at: "2026-12-16T09:02:00.000Z" });
+    expect(engine.spark(spark.id)).toEqual(cleared);
+    expect(engine.sparkList().sparks[0]).toMatchObject({ title: titled.title, note: "", project: null });
+  });
+
+  test("an edit that changes nothing leaves updated_at alone", () => {
+    const { engine, clock } = newEngine();
+    const spark = engine.captureSpark({ title: "Same", note: "Same note", project: HUB }, PROJECTS);
+    clock.advance(60);
+    expect(engine.editSpark(spark.id, { title: "Same ", note: "Same note", project: HUB }, PROJECTS).updated_at).toBe(spark.updated_at);
+  });
+
+  test("the limits are capture's: one-line title of 1–200 characters, note up to 64 KiB, a projects.json root", () => {
+    const { engine } = newEngine();
+    const spark = engine.captureSpark({ title: "Limits" }, PROJECTS);
+    for (const [body, field] of [
+      [{ title: "" }, "title"],
+      [{ title: "Two\nlines" }, "title"],
+      [{ title: "x".repeat(201) }, "title"],
+      [{ title: undefined }, "title"],
+      [{ note: "a".repeat(65537) }, "note"],
+      [{ note: null }, "note"],
+      [{ project: 3 }, "project"],
+    ] as const) {
+      const err = refusal(() => engine.editSpark(spark.id, body, PROJECTS));
+      expect(err.code).toBe("invalid_spark");
+      expect(err.extra.field).toBe(field);
+    }
+    expect(refusal(() => engine.editSpark(spark.id, "not an object", PROJECTS)).code).toBe("invalid_spark");
+    expect(refusal(() => engine.editSpark(spark.id, { project: "/tmp/elsewhere" }, PROJECTS)).code).toBe("unknown_project");
+    expect(engine.spark(spark.id)).toEqual(spark);
+  });
+
+  test("a root that left projects.json stays on the Spark through other edits; only a project change is checked", () => {
+    const { engine } = newEngine();
+    const spark = engine.captureSpark({ title: "Before the move", project: NAPLANGO }, PROJECTS);
+    const now = [HUB]; // naplango left projects.json
+    expect(engine.editSpark(spark.id, { title: "After the move", project: NAPLANGO }, now).project).toBe(NAPLANGO);
+    expect(engine.editSpark(spark.id, { project: HUB }, now).project).toBe(HUB);
+    expect(refusal(() => engine.editSpark(spark.id, { project: NAPLANGO }, now)).code).toBe("unknown_project");
+  });
+
+  test("editing a Handed off Spark keeps it Handed off and its Handoff snapshot as copied", () => {
+    const { engine, db } = newEngine();
+    const spark = engine.captureSpark({ title: "Copied once", note: "As copied" }, PROJECTS);
+    handOff(db, spark.id, "2026-12-16T09:00:30.000Z");
+    const edited = engine.editSpark(spark.id, { note: "Changed after" }, PROJECTS);
+    expect(edited.status).toBe("handed_off");
+    expect(edited.handoffs).toEqual([{ at: "2026-12-16T09:00:30.000Z", form: "markdown", agent: null, title: "Copied once", note: "As copied", project: null }]);
+  });
+
+  test("a Dropped Spark is read-only: spark_dropped, even for an invalid body", () => {
+    const { engine } = newEngine();
+    const spark = engine.captureSpark({ title: "Set aside" }, PROJECTS);
+    engine.setSparkStatus(spark.id, { to: "dropped" });
+    for (const body of [{ title: "New title" }, { note: "New note" }, { project: HUB }, { title: "" }]) {
+      expect(refusal(() => engine.editSpark(spark.id, body, PROJECTS)).code).toBe("spark_dropped");
+    }
+    expect(engine.spark(spark.id).title).toBe("Set aside");
+    expect(refusal(() => engine.editSpark("sp_000000000000", { title: "x" }, PROJECTS)).code).toBe("spark_not_found");
+  });
+
+  test("edits keep the search index in step: the old words leave it, the new ones are found", () => {
+    const { engine, db } = newEngine();
+    const spark = engine.captureSpark({ title: "Heatmap", note: "Mileage by week" }, PROJECTS);
+    engine.editSpark(spark.id, { title: "Calendar", note: "Kilometres by month" }, PROJECTS);
+    expect(ftsHits(db, "heatmap")).toEqual([]);
+    expect(ftsHits(db, "mileage")).toEqual([]);
+    expect(ftsHits(db, "calendar")).toEqual([spark.id]);
+    expect(ftsHits(db, "kilometres")).toEqual([spark.id]);
+  });
+});
+
+describe("Sparks: status (Engine)", () => {
+  const capturedSpark = () => {
+    const ctx = newEngine();
+    const spark = ctx.engine.captureSpark({ title: "Moving" }, PROJECTS);
+    return { ...ctx, id: spark.id };
+  };
+  const handedOffSpark = () => {
+    const ctx = capturedSpark();
+    handOff(ctx.db, ctx.id, "2026-12-16T09:00:10.000Z");
+    return ctx;
+  };
+  const droppedSpark = () => {
+    const ctx = capturedSpark();
+    ctx.engine.setSparkStatus(ctx.id, { to: "dropped" });
+    return ctx;
+  };
+
+  test("every move in the status diagram: Drop, Set back to Captured, Restore; updated_at moves", () => {
+    for (const [make, to, word] of [
+      [capturedSpark, "dropped", "Drop while Captured"],
+      [handedOffSpark, "dropped", "Drop while Handed off"],
+      [handedOffSpark, "captured", "Set back to Captured"],
+      [droppedSpark, "captured", "Restore"],
+    ] as const) {
+      const { engine, clock, id } = make();
+      clock.advance(60);
+      const moved = engine.setSparkStatus(id, { to });
+      expect({ word, status: moved.status }).toEqual({ word, status: to });
+      expect(moved.updated_at).toBe("2026-12-16T09:01:00.000Z");
+      expect(engine.sparkList().counts[to]).toBe(1);
+    }
+  });
+
+  test("every other move is invalid_transition, and nothing changes", () => {
+    for (const [make, to] of [
+      [capturedSpark, "captured"],
+      [capturedSpark, "handed_off"],
+      [handedOffSpark, "handed_off"],
+      [droppedSpark, "dropped"],
+      [droppedSpark, "handed_off"],
+    ] as const) {
+      const { engine, id } = make();
+      const before = engine.spark(id);
+      const err = refusal(() => engine.setSparkStatus(id, { to }));
+      expect({ from: before.status, to, code: err.code }).toEqual({ from: before.status, to, code: "invalid_transition" });
+      expect(engine.spark(id)).toEqual(before);
+    }
+  });
+
+  test("a status that is not one is invalid_spark naming `to`; an unknown Spark is spark_not_found", () => {
+    const { engine, id } = capturedSpark();
+    for (const body of [{ to: "archived" }, {}, "dropped", null]) {
+      const err = refusal(() => engine.setSparkStatus(id, body));
+      expect(err.code).toBe("invalid_spark");
+      expect(err.extra.field).toBe("to");
+    }
+    expect(refusal(() => engine.setSparkStatus("sp_000000000000", { to: "dropped" })).code).toBe("spark_not_found");
+  });
+
+  test("the Handoff history survives Set back, Drop and Restore; Restore returns to Captured even with Handoffs", () => {
+    const { engine, db, id } = capturedSpark();
+    handOff(db, id, "2026-12-16T09:00:10.000Z", "agent_command");
+    handOff(db, id, "2026-12-16T09:00:20.000Z");
+    const history = engine.spark(id).handoffs;
+    expect(history.map((h) => h.form)).toEqual(["agent_command", "markdown"]);
+    expect(engine.setSparkStatus(id, { to: "captured" }).handoffs).toEqual(history);
+    expect(engine.setSparkStatus(id, { to: "dropped" }).handoffs).toEqual(history);
+    const restored = engine.setSparkStatus(id, { to: "captured" });
+    expect(restored.status).toBe("captured");
+    expect(restored.handoffs).toEqual(history);
+    expect(engine.sparkList().sparks[0]!.last_handoff).toEqual({ at: "2026-12-16T09:00:20.000Z", form: "markdown", agent: null });
+  });
+});
+
+describe("Sparks: delete (Engine)", () => {
+  test("only a Dropped Spark is deleted, with its Handoff history and search entry", () => {
+    const { engine, db } = newEngine();
+    const keep = engine.captureSpark({ title: "Kept heatmap" }, PROJECTS);
+    const spark = engine.captureSpark({ title: "Deleted heatmap", note: "gone" }, PROJECTS);
+    expect(refusal(() => engine.deleteSpark(spark.id)).code).toBe("spark_not_dropped");
+    handOff(db, spark.id, "2026-12-16T09:00:10.000Z");
+    expect(refusal(() => engine.deleteSpark(spark.id)).code).toBe("spark_not_dropped");
+    engine.setSparkStatus(spark.id, { to: "dropped" });
+
+    expect(engine.deleteSpark(spark.id)).toEqual({ deleted: spark.id });
+    expect(refusal(() => engine.spark(spark.id)).code).toBe("spark_not_found");
+    expect(db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM spark_handoffs WHERE spark_id = ?").get(spark.id)!.n).toBe(0);
+    expect(ftsHits(db, "heatmap")).toEqual([keep.id]);
+    expect(engine.sparkList()).toEqual({ sparks: [expect.objectContaining({ id: keep.id })], counts: { captured: 1, handed_off: 0, dropped: 0 } });
+    expect(refusal(() => engine.deleteSpark(spark.id)).code).toBe("spark_not_found");
+  });
+});
+
+describe("Sparks: spark events (Engine)", () => {
+  test("capture, edit, status and delete each emit {id, change}; refusals and no-op edits emit nothing", () => {
+    const { engine } = newEngine();
+    const seen: unknown[] = [];
+    engine.subscribe((e) => {
+      if (e.type === "spark") seen.push(e);
+    });
+    const { id } = engine.captureSpark({ title: "Watched" }, PROJECTS);
+    engine.editSpark(id, { note: "Edited" }, PROJECTS);
+    engine.editSpark(id, { note: "Edited" }, PROJECTS);
+    refusal(() => engine.deleteSpark(id));
+    refusal(() => engine.setSparkStatus(id, { to: "captured" }));
+    engine.setSparkStatus(id, { to: "dropped" });
+    refusal(() => engine.editSpark(id, { title: "Refused" }, PROJECTS));
+    engine.setSparkStatus(id, { to: "captured" });
+    engine.setSparkStatus(id, { to: "dropped" });
+    engine.deleteSpark(id);
+    expect(seen).toEqual([
+      { type: "spark", id, change: "captured" },
+      { type: "spark", id, change: "edited" },
+      { type: "spark", id, change: "status" },
+      { type: "spark", id, change: "status" },
+      { type: "spark", id, change: "status" },
+      { type: "spark", id, change: "deleted" },
+    ]);
+  });
+});
+
 // ── HTTP ──────────────────────────────────────────────────────────────────────────────────────
 
 function freePort(): number {
@@ -167,7 +389,9 @@ function freePort(): number {
 const servers: Server<undefined>[] = [];
 const dirs: string[] = [];
 const previousHome = process.env.HERMES_HUB_HOME;
+const aborts: AbortController[] = [];
 afterEach(() => {
+  for (const abort of aborts.splice(0)) abort.abort();
   for (const server of servers.splice(0)) server.stop(true);
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
   if (previousHome === undefined) delete process.env.HERMES_HUB_HOME;
@@ -190,6 +414,43 @@ async function up(): Promise<string> {
 
 const capture = (url: string, body: unknown) =>
   fetch(`${url}/cc/sparks`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const patch = (url: string, id: string, body: unknown) =>
+  fetch(`${url}/cc/sparks/${id}`, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const post = (url: string, path: string, body: unknown = {}) =>
+  fetch(`${url}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+/** A `/cc/events` subscriber, open once its hello arrived; `take(n)` resolves with the next n `spark` events' data. */
+async function sparkEvents(url: string): Promise<{ take: (n: number) => Promise<unknown[]> }> {
+  const abort = new AbortController();
+  aborts.push(abort);
+  const reader = (await fetch(`${url}/cc/events`, { signal: abort.signal })).body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  const events: unknown[] = [];
+  async function until(done: () => boolean): Promise<void> {
+    while (!done()) {
+      const { value, done: ended } = await reader.read();
+      if (ended) throw new Error("the event stream ended");
+      buffer += value;
+      let end: number;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const frame = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const event = /^event: (.*)$/m.exec(frame)?.[1];
+        const data = /^data: (.*)$/m.exec(frame)?.[1];
+        if (event === "hello") events.push("hello");
+        else if (event === "spark" && data) events.push(JSON.parse(data));
+      }
+    }
+  }
+  await until(() => events.includes("hello"));
+  events.splice(0);
+  return {
+    take: async (n) => {
+      await until(() => events.length >= n);
+      return events.splice(0, n);
+    },
+  };
+}
 
 describe("Sparks: /cc/sparks", () => {
   test("POST captures and returns the Spark; GET lists it with counts; GET by id returns it with its Handoffs", async () => {
@@ -224,6 +485,68 @@ describe("Sparks: /cc/sparks", () => {
     const missing = await fetch(`${url}/cc/sparks/sp_000000000000`);
     expect(missing.status).toBe(404);
     expect((await missing.json()).code).toBe("spark_not_found");
+  });
+
+  test("PATCH edits; status moves Drop and Restore; delete only from Dropped; each refusal has its status", async () => {
+    const url = await up();
+    const spark = await (await capture(url, { title: "Weekly mileage chart" })).json();
+    const edited = await patch(url, spark.id, { title: "Weekly mileage heatmap", note: "By week", project: HUB });
+    expect(edited.status).toBe(200);
+    expect(await edited.json()).toMatchObject({ id: spark.id, title: "Weekly mileage heatmap", note: "By week", project: HUB, status: "captured" });
+
+    const elsewhere = await patch(url, spark.id, { project: "/tmp/elsewhere" });
+    expect(elsewhere.status).toBe(400);
+    expect((await elsewhere.json()).code).toBe("unknown_project");
+    const badTitle = await patch(url, spark.id, { title: "" });
+    expect(badTitle.status).toBe(400);
+    expect(await badTitle.json()).toMatchObject({ code: "invalid_spark", field: "title" });
+
+    const notDropped = await post(url, `/cc/sparks/${spark.id}/delete`);
+    expect(notDropped.status).toBe(409);
+    expect((await notDropped.json()).code).toBe("spark_not_dropped");
+    const again = await post(url, `/cc/sparks/${spark.id}/status`, { to: "captured" });
+    expect(again.status).toBe(409);
+    expect((await again.json()).code).toBe("invalid_transition");
+
+    const dropped = await post(url, `/cc/sparks/${spark.id}/status`, { to: "dropped" });
+    expect(dropped.status).toBe(200);
+    expect((await dropped.json()).status).toBe("dropped");
+    const readOnly = await patch(url, spark.id, { note: "Too late" });
+    expect(readOnly.status).toBe(409);
+    expect((await readOnly.json()).code).toBe("spark_dropped");
+    expect((await (await post(url, `/cc/sparks/${spark.id}/status`, { to: "captured" })).json()).status).toBe("captured");
+    await post(url, `/cc/sparks/${spark.id}/status`, { to: "dropped" });
+
+    const deleted = await post(url, `/cc/sparks/${spark.id}/delete`);
+    expect(deleted.status).toBe(200);
+    expect(await deleted.json()).toEqual({ deleted: spark.id });
+    expect((await fetch(`${url}/cc/sparks/${spark.id}`)).status).toBe(404);
+    for (const res of [await patch(url, spark.id, { title: "x" }), await post(url, `/cc/sparks/${spark.id}/status`, { to: "captured" }), await post(url, `/cc/sparks/${spark.id}/delete`)]) {
+      expect(res.status).toBe(404);
+      expect((await res.json()).code).toBe("spark_not_found");
+    }
+  });
+
+  test("GET /cc/projects serves the projects.json roots, read fresh on each request", async () => {
+    const url = await up();
+    expect((await (await fetch(`${url}/cc/projects`)).json()).projects.map((p: { root: string }) => p.root)).toEqual(PROJECTS);
+    writeFileSync(join(process.env.HERMES_HUB_HOME!, "projects.json"), JSON.stringify({ projects: [{ root: HUB, committed: true }] }));
+    expect((await (await fetch(`${url}/cc/projects`)).json()).projects).toEqual([{ root: HUB, committed: true }]);
+    // An edit checks the file as it is now.
+    const spark = await (await capture(url, { title: "Moved project" })).json();
+    expect((await (await patch(url, spark.id, { project: NAPLANGO })).json()).code).toBe("unknown_project");
+  });
+
+  test("two /cc/events subscribers each see the spark event of a capture, edit, status change and delete", async () => {
+    const url = await up();
+    const [one, two] = [await sparkEvents(url), await sparkEvents(url)];
+    const spark = await (await capture(url, { title: "Seen everywhere" })).json();
+    await patch(url, spark.id, { note: "Edited" });
+    await post(url, `/cc/sparks/${spark.id}/status`, { to: "dropped" });
+    await post(url, `/cc/sparks/${spark.id}/delete`);
+    const expected = ["captured", "edited", "status", "deleted"].map((change) => ({ type: "spark", id: spark.id, change }));
+    expect(await one.take(4)).toEqual(expected);
+    expect(await two.take(4)).toEqual(expected);
   });
 
   test("/sparks and /sparks/<id> serve the Command Center page", async () => {

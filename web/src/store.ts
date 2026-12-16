@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { AdvisorConfig } from "../../src/config.ts";
-import type { AgentView, FeedRoundView, HubEvent, SparkList, SparkView } from "../../src/hub/engine.ts";
+import type { AgentView, FeedRoundView, HubEvent, SparkChange, SparkList, SparkView } from "../../src/hub/engine.ts";
 import { DEFAULT_SETTINGS, type HubSettings } from "../../src/settings.ts";
 import { agentRoster, eventsTicket, feedRounds, fetchConfig, fetchSettings, sparkList } from "./api.ts";
 import { describeValue, plural } from "./format.ts";
@@ -41,6 +41,8 @@ export interface State {
   hmr: Readonly<Record<string, number>>;
   /** Every Spark, newest captured first, with the counts per status (the side nav shows Captured); null until loaded. */
   sparks: SparkList | null;
+  /** The last `spark` event (any tab or device), `n` bumped on each: an open Spark page refetches on its id. */
+  sparkChanged: { id: string; change: SparkChange; n: number } | null;
 }
 
 let state: State = {
@@ -59,6 +61,7 @@ let state: State = {
   touched: null,
   hmr: {},
   sparks: null,
+  sparkChanged: null,
 };
 const listeners = new Set<() => void>();
 
@@ -373,6 +376,12 @@ function listen(events: EventSource): void {
   on("preview.hmr", (data) => {
     const { upstream, generation } = data as Extract<HubEvent, { type: "preview.hmr" }>;
     notePreviewGeneration(upstream, generation);
+  });
+  // Sparks: any change refreshes the list and the nav count; an open Spark page watches sparkChanged.
+  on("spark", (data) => {
+    const { id, change } = data as Extract<HubEvent, { type: "spark" }>;
+    set({ sparkChanged: { id, change, n: (state.sparkChanged?.n ?? 0) + 1 } });
+    void refreshSparks();
   });
   events.onerror = () => {
     events.close();
