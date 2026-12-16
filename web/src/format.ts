@@ -16,6 +16,13 @@ export function hhmmss(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
 }
 
+/** `14:06` today, else `3 Nov 14:06`. */
+export function dayTime(iso: string): string {
+  const d = new Date(iso);
+  if (d.toDateString() === new Date().toDateString()) return hhmm(iso);
+  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${hhmm(iso)}`;
+}
+
 /** `05:47`, or `1:05:47` past an hour; never negative. */
 export function countdown(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));

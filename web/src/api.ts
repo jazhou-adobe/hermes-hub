@@ -1,5 +1,18 @@
 import type { AdvisorConfig, AutoAskRule, BackupSettings, HubLimits, LogLevel } from "../../src/config.ts";
-import type { AdvisorRunView, AgentView, ConfigStatus, FeedRoundView, LogEntry, LogFilter, ReviewListEntry, ReviewViewerView, RoundDetail, StorageInfo } from "../../src/hub/engine.ts";
+import type {
+  AdvisorRunView,
+  AgentView,
+  ConfigStatus,
+  FeedRoundView,
+  LogEntry,
+  LogFilter,
+  ReviewListEntry,
+  ReviewViewerView,
+  RoundDetail,
+  SparkList,
+  SparkView,
+  StorageInfo,
+} from "../../src/hub/engine.ts";
 import type { CommentDraftsDoc, Draft, DismissInput, RedirectInput, RevisionSendInput, SendInput } from "../../src/schema/validate.ts";
 import type { HubSettings } from "../../src/settings.ts";
 
@@ -107,6 +120,22 @@ export async function saveCommentDrafts(id: string, drafts: CommentDraftsDoc): P
     body: JSON.stringify(drafts),
   });
   if (!res.ok) throw new Error(await problemDetail(res));
+}
+
+/** Sparks (sparks spec): the list, newest captured first, with the counts per status. */
+export const sparkList = (): Promise<SparkList> => getJson("/cc/sparks");
+/** One Spark with its Handoffs; null when this Hub has no such Spark. */
+export async function sparkView(id: string): Promise<SparkView | null> {
+  const res = await fetch(`/cc/sparks/${encodeURIComponent(id)}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
+/** Capture: the new Captured Spark. */
+export async function captureSpark(input: { title: string; note?: string; project?: string | null }): Promise<SparkView> {
+  const res = await fetch("/cc/sparks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
 }
 
 export async function saveDraft(id: string, draft: Draft): Promise<void> {

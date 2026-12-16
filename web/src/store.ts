@@ -1,8 +1,8 @@
 import { useSyncExternalStore } from "react";
 import type { AdvisorConfig } from "../../src/config.ts";
-import type { AgentView, FeedRoundView, HubEvent } from "../../src/hub/engine.ts";
+import type { AgentView, FeedRoundView, HubEvent, SparkList, SparkView } from "../../src/hub/engine.ts";
 import { DEFAULT_SETTINGS, type HubSettings } from "../../src/settings.ts";
-import { agentRoster, eventsTicket, feedRounds, fetchConfig, fetchSettings } from "./api.ts";
+import { agentRoster, eventsTicket, feedRounds, fetchConfig, fetchSettings, sparkList } from "./api.ts";
 import { describeValue, plural } from "./format.ts";
 import { browserNotify, playTone, sendPermission } from "./notify.ts";
 import { navigate } from "./router.ts";
@@ -39,6 +39,8 @@ export interface State {
   touched: { id: string; n: number } | null;
   /** The last HMR generation seen per dev-server origin (`http://127.0.0.1:5173`): stamped on feedback. */
   hmr: Readonly<Record<string, number>>;
+  /** Every Spark, newest captured first, with the counts per status (the side nav shows Captured); null until loaded. */
+  sparks: SparkList | null;
 }
 
 let state: State = {
@@ -56,6 +58,7 @@ let state: State = {
   jumpTo: null,
   touched: null,
   hmr: {},
+  sparks: null,
 };
 const listeners = new Set<() => void>();
 
@@ -220,6 +223,27 @@ async function refreshAgents(): Promise<void> {
   }
 }
 
+/** Reloads the Sparks list and counts (on connect, and when the Sparks page opens). */
+export async function refreshSparks(): Promise<void> {
+  try {
+    set({ sparks: await sparkList() });
+  } catch {
+    // Keep the Sparks we had; the next connect or visit refreshes them.
+  }
+}
+
+/** A Spark this tab captured: at the top of the list as Captured, and counted in the side nav at once. */
+export function sparkCaptured(spark: SparkView): void {
+  const { handoffs: _, ...entry } = spark;
+  const sparks = state.sparks ?? { sparks: [], counts: { captured: 0, handed_off: 0, dropped: 0 } };
+  set({
+    sparks: {
+      sparks: [{ ...entry, last_handoff: null }, ...sparks.sparks.filter((s) => s.id !== spark.id)],
+      counts: { ...sparks.counts, captured: sparks.counts.captured + 1 },
+    },
+  });
+}
+
 export async function refreshConfig(): Promise<void> {
   try {
     set({ advisors: (await fetchConfig()).advisors });
@@ -229,7 +253,7 @@ export async function refreshConfig(): Promise<void> {
 }
 
 async function sync(): Promise<void> {
-  const [rounds, settings] = await Promise.all([feedRounds(), fetchSettings(), refreshAgents(), refreshConfig()]);
+  const [rounds, settings] = await Promise.all([feedRounds(), fetchSettings(), refreshAgents(), refreshConfig(), refreshSparks()]);
   const before = beforeDrop;
   beforeDrop = null;
   const now = new Date(hubNow()).toISOString();

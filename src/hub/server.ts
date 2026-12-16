@@ -257,6 +257,8 @@ export async function startServer(
       "/settings": devCommandCenter,
       "/reviews": devCommandCenter,
       "/reviews/:id": devCommandCenter,
+      "/sparks": devCommandCenter,
+      "/sparks/:id": devCommandCenter,
     };
   } else {
     const { index, assets } = await buildCommandCenter();
@@ -269,6 +271,8 @@ export async function startServer(
       "/settings": { GET: page },
       "/reviews": { GET: page },
       "/reviews/:id": { GET: page },
+      "/sparks": { GET: page },
+      "/sparks/:id": { GET: page },
       "/assets/:file": {
         GET: handle<"/assets/:file">((req) => {
           const asset = assets.get(req.params.file);
@@ -440,6 +444,18 @@ export async function startServer(
           engine.saveCommentDrafts(req.params.id, await jsonBody(req, "invalid_answer"));
           return Response.json({ ok: true });
         }),
+      },
+      // Sparks (sparks spec): the Human's own ideas, only ever read and written from the Command Center.
+      "/cc/sparks": {
+        GET: handle(() => Response.json(engine.sparkList())),
+        POST: handle(async (req) => {
+          const body = await jsonBody(req, "invalid_spark");
+          const roots = (await fileProjects().list()).map((p) => p.root);
+          return Response.json(engine.captureSpark(body, roots), { status: 201 });
+        }),
+      },
+      "/cc/sparks/:id": {
+        GET: handle<"/cc/sparks/:id">((req) => Response.json(engine.spark(req.params.id))),
       },
       // The frame URL for a dev-server Revision (revision-contents spec §7): a POST, because it opens a port and mints a token.
       "/cc/previews": {

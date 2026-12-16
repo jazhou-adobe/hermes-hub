@@ -342,6 +342,48 @@ export type HubEvent =
   /** A dev server's HMR generation moved (revision-contents spec §7); `upstream` is its origin. */
   | { type: "preview.hmr"; upstream: string; generation: number };
 
+/** A Spark's status (sparks spec: Status). */
+export type SparkStatus = "captured" | "handed_off" | "dropped";
+
+/** One Handoff: what was copied, and the Spark's values at that moment (sparks spec: Handoffs). */
+export interface SparkHandoff {
+  at: string;
+  form: "markdown" | "agent_command";
+  agent: "claude" | "codex" | "omp" | null;
+  title: string;
+  note: string;
+  project: string | null;
+}
+
+interface SparkRow {
+  id: string;
+  title: string;
+  note: string;
+  project: string | null;
+  status: SparkStatus;
+  captured_at: string;
+  updated_at: string;
+}
+
+/** `GET /cc/sparks/<id>`: one Spark with its Handoffs, oldest first. */
+export interface SparkView extends SparkRow {
+  handoffs: SparkHandoff[];
+}
+
+/** A row of `GET /cc/sparks`: the Spark and its last Handoff, if any. */
+export interface SparkListEntry extends SparkRow {
+  last_handoff: Pick<SparkHandoff, "at" | "form" | "agent"> | null;
+}
+
+/** `GET /cc/sparks`: newest captured first, with the count of Sparks per status. */
+export interface SparkList {
+  sparks: SparkListEntry[];
+  counts: Record<SparkStatus, number>;
+}
+
+const SPARK_TITLE_MAX = 200;
+const SPARK_NOTE_MAX_BYTES = 64 * 1024;
+
 /** A log entry's kind: a plain Round or a Design Review Revision (answered-log spec: Filters). */
 export type LogType = "round" | "revision";
 /** Whether the Agent picked the Answer up. */
@@ -554,6 +596,19 @@ const LEAVES_FEED: Record<Outcome, boolean> = {
 export type Liveness = "live" | "idle" | "gone";
 /** Grace period between SIGTERM and SIGKILL, for both a timeout and a Cancel (delegation spec). */
 const SIGKILL_GRACE_MS = 5000;
+
+const BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz";
+
+/** `sp_` plus 12 lowercase base-36 characters (sparks spec), drawn without modulo bias. */
+function newSparkId(): string {
+  let id = "sp_";
+  while (id.length < 15) {
+    for (const b of crypto.getRandomValues(new Uint8Array(16))) {
+      if (b < 252 && id.length < 15) id += BASE36[b % 36];
+    }
+  }
+  return id;
+}
 
 function newId(prefix: string): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12));
@@ -1187,6 +1242,67 @@ export class Engine {
       .query<{ path: string }, [string]>("SELECT path FROM revision_files WHERE round_id = ? ORDER BY (path = 'index.html') DESC, rowid LIMIT 1")
       .get(rev.round_id);
     return entry ? this.frame(rev, entry.path, null) : { variant: null, src: null, kind: "html", width: null };
+  }
+
+  /**
+   * Capture (`POST /cc/sparks`, sparks spec): a new Captured Spark. `projects` are the `projects.json`
+   * roots a project must be one of; the caller reads the file fresh on each capture.
+   */
+  captureSpark(input: unknown, projects: readonly string[]): SparkView {
+    if (!isObject(input)) throw new HubError("invalid_spark", "the body must be an object with a title", { field: "title" });
+    const { title: rawTitle, note = "", project = null } = input;
+    if (typeof rawTitle !== "string") throw new HubError("invalid_spark", "title is required", { field: "title" });
+    if (/[\r\n]/.test(rawTitle)) throw new HubError("invalid_spark", "title must be one line", { field: "title" });
+    const title = rawTitle.trim();
+    const length = [...title].length;
+    if (length < 1 || length > SPARK_TITLE_MAX) {
+      throw new HubError("invalid_spark", `title must be 1–${SPARK_TITLE_MAX} characters`, { field: "title" });
+    }
+    if (typeof note !== "string") throw new HubError("invalid_spark", "note must be a string", { field: "note" });
+    if (Buffer.byteLength(note, "utf8") > SPARK_NOTE_MAX_BYTES) {
+      throw new HubError("invalid_spark", "note must be at most 64 KiB of UTF-8", { field: "note" });
+    }
+    if (project !== null && typeof project !== "string") throw new HubError("invalid_spark", "project must be a path or null", { field: "project" });
+    if (project !== null && !projects.includes(project)) throw new HubError("unknown_project", `${project} is not in projects.json`, { project });
+
+    const now = this.now();
+    const row: SparkRow = { id: newSparkId(), title, note, project, status: "captured", captured_at: now, updated_at: now };
+    this.db.transaction(() => {
+      this.db
+        .query("INSERT INTO sparks (id, title, note, project, status, captured_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(row.id, row.title, row.note, row.project, row.status, row.captured_at, row.updated_at);
+      this.db.query("INSERT INTO sparks_fts (spark_id, title, note) VALUES (?, ?, ?)").run(row.id, row.title, row.note);
+    })();
+    this.logger.log("info", "spark.captured", { spark_id: row.id });
+    return { ...row, handoffs: [] };
+  }
+
+  /** `GET /cc/sparks`: every Spark, newest captured first, with its last Handoff and the counts per status. */
+  sparkList(): SparkList {
+    const rows = this.db
+      .query<SparkRow & { h_at: string | null; h_form: SparkHandoff["form"] | null; h_agent: SparkHandoff["agent"] }, []>(
+        `SELECT s.*, h.at AS h_at, h.form AS h_form, h.agent AS h_agent
+         FROM sparks s
+         LEFT JOIN spark_handoffs h ON h.id = (SELECT max(id) FROM spark_handoffs WHERE spark_id = s.id)
+         ORDER BY s.captured_at DESC, s.rowid DESC`,
+      )
+      .all();
+    const counts: Record<SparkStatus, number> = { captured: 0, handed_off: 0, dropped: 0 };
+    const sparks = rows.map(({ h_at, h_form, h_agent, ...spark }) => {
+      counts[spark.status] += 1;
+      return { ...spark, last_handoff: h_at !== null && h_form !== null ? { at: h_at, form: h_form, agent: h_agent } : null };
+    });
+    return { sparks, counts };
+  }
+
+  /** `GET /cc/sparks/<id>`: the Spark with its Handoffs, oldest first. */
+  spark(id: string): SparkView {
+    const row = this.db.query<SparkRow, [string]>("SELECT * FROM sparks WHERE id = ?").get(id);
+    if (!row) throw new HubError("spark_not_found", `no Spark ${id} on this Hub`, { id });
+    const handoffs = this.db
+      .query<SparkHandoff, [string]>("SELECT at, form, agent, title, note, project FROM spark_handoffs WHERE spark_id = ? ORDER BY id")
+      .all(id);
+    return { ...row, handoffs };
   }
 
   /**

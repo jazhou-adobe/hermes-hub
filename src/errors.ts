@@ -24,6 +24,10 @@ export const HTTP_STATUS: Record<string, number> = {
   source_unreachable: 422,
   unsupported_source: 422,
   review_not_closed: 409,
+  // Sparks (sparks spec: Errors)
+  invalid_spark: 400,
+  unknown_project: 400,
+  spark_not_found: 404,
 };
 
 /** CLI exit codes (transports spec). */

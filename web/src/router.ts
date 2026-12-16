@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 
-/** A tiny History-API router for the Command Center routes: /, /rounds/:id, /reviews, /reviews/:id, /log, /agents, /settings. */
+/** A tiny History-API router for the Command Center routes: /, /rounds/:id, /reviews, /reviews/:id, /sparks, /sparks/:id, /log, /agents, /settings. */
 export type Route =
   | { name: "feed" }
   | { name: "round"; id: string }
   | { name: "reviews" }
   | { name: "review"; id: string }
+  | { name: "sparks" }
+  | { name: "spark"; id: string }
   | { name: "log" }
   | { name: "agents" }
   | { name: "settings" }
@@ -23,10 +25,13 @@ export function parseRoute(path: string): Route {
   if (p === "/agents") return { name: "agents" };
   if (p === "/settings") return { name: "settings" };
   if (p === "/reviews") return { name: "reviews" };
+  if (p === "/sparks") return { name: "sparks" };
   const round = /^\/rounds\/([^/]+)$/.exec(p);
   if (round) return { name: "round", id: decodeURIComponent(round[1]!) };
   const review = /^\/reviews\/([^/]+)$/.exec(p);
   if (review) return { name: "review", id: decodeURIComponent(review[1]!) };
+  const spark = /^\/sparks\/([^/]+)$/.exec(p);
+  if (spark) return { name: "spark", id: decodeURIComponent(spark[1]!) };
   return { name: "not-found" };
 }
 

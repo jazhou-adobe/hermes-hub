@@ -1830,6 +1830,39 @@ button.hh-log-calendar-day[data-selected='true'] {
   color: var(--hh-accent-foreground);
 }
 
+/* ---------- Sparks (sparks spec, layout A · Pages; web/src/sparks/) ----------
+   Gaps the prototype (branch prototype/sparks-screens) filled with glue, listed in web/preview/GAPS.md under "Sparks". */
+
+/* Gap: the inline capture (title field and its button) on one line; the button sits on the field's baseline, not its
+   centre, because the field carries a label above its control. */
+.hh-sparks-capture-row {
+  align-items: end;
+}
+
+.hh-sparks-capture-title {
+  flex: 1 1 0;
+  min-width: calc(var(--hh-overlay-popover-width) / 2);
+}
+
+/* Gap: the Spark page's note beside a narrow details column from 64rem, like a panel beside its facts. */
+.hh-spark-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--hh-density-gap);
+  align-items: start;
+}
+
+@media (min-width: 64rem) {
+  .hh-spark-detail {
+    grid-template-columns: minmax(0, 1fr) var(--hh-overlay-popover-width);
+  }
+}
+
+/* Gap: a project root is one unbroken mono word; it breaks anywhere rather than widen the details column. */
+.hh-spark-root {
+  overflow-wrap: anywhere;
+}
+
 /* ---------- Simplified surfaces (v3, owner request 2026-12-14) ----------
    Fewer lines: the strip holder, the recommended and chosen option boundaries, alerts and focus keep their edges; every
    other section rule, row frame and routine shadow goes, and spacing or a surface token separates content instead.

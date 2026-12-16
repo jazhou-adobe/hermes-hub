@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReviewListEntry } from "../../../src/hub/engine.ts";
 import { deleteReview, reviewList } from "../api.ts";
 import { Callsign } from "../feed/Round.tsx";
-import { hhmm, plural } from "../format.ts";
+import { dayTime, plural } from "../format.ts";
 import { Icon } from "../icons.tsx";
 import { linkClick } from "../router.ts";
 import { announce, useStore } from "../store.ts";
@@ -15,13 +15,6 @@ const STATUS: Record<ReviewListEntry["status"], { word: string; tone: string }> 
   rejected: { word: "Rejected", tone: "destructive" },
   closed: { word: "Closed", tone: "expired" },
 };
-
-/** `14:06` today, else `3 Nov 14:06`. */
-function activity(iso: string): string {
-  const d = new Date(iso);
-  if (d.toDateString() === new Date().toDateString()) return hhmm(iso);
-  return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short" })} ${hhmm(iso)}`;
-}
 
 /** The Design Reviews page at /reviews (design-review-viewer spec: Routes and entry points). */
 export function Reviews() {
@@ -135,7 +128,7 @@ export function Reviews() {
                     <td className="hh-mono">{r.open_comments}</td>
                     <td className="hh-mono">{r.drafts ? plural(r.drafts, "Draft") : "None"}</td>
                     <td className="hh-mono">
-                      <time dateTime={r.activity_at}>{activity(r.activity_at)}</time>
+                      <time dateTime={r.activity_at}>{dayTime(r.activity_at)}</time>
                     </td>
                     <td>
                       {r.status === "closed" ? (

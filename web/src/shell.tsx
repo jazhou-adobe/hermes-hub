@@ -10,6 +10,8 @@ import { isTextField, KeyMapDialog, showKeyMap } from "./keys.tsx";
 import { Log } from "./log/Log.tsx";
 import { linkClick, parseRoute, usePath } from "./router.ts";
 import { Settings } from "./settings/Settings.tsx";
+import { SparkPage } from "./sparks/SparkPage.tsx";
+import { Sparks } from "./sparks/Sparks.tsx";
 import { dismissToast, openRound, useStore, type Toast } from "./store.ts";
 
 const TOAST_BADGE: Record<Toast["kind"], { word: string; tone: string }> = {
@@ -95,6 +97,8 @@ const TITLES: Record<string, string> = {
   round: "Round detail",
   review: "Design Review",
   reviews: "Design Reviews",
+  sparks: "Sparks",
+  spark: "Spark",
   log: "Answered log",
   agents: "Agents",
   settings: "Settings",
@@ -110,6 +114,7 @@ export function App() {
   const inFeed = useStore((s) => s.rounds.length);
   const inReview = useStore((s) => s.rounds.filter((r) => r.status === "pending" && r.revision !== null).length);
   const agents = useStore((s) => s.agents.length);
+  const captured = useStore((s) => s.sparks?.counts.captured ?? 0);
   const theme = useStore((s) => s.settings.theme);
   const palette = useStore((s) => s.settings.palette);
   const shortcuts = useStore((s) => s.settings.shortcuts);
@@ -227,6 +232,13 @@ export function App() {
               <span className="hh-visually-hidden"> in review</span>
             </span>
           </NavLink>
+          <NavLink to="/sparks" icon="file" current={route.name === "sparks" || route.name === "spark"}>
+            Sparks
+            <span className="hh-side-nav-count">
+              {captured}
+              <span className="hh-visually-hidden"> Captured</span>
+            </span>
+          </NavLink>
           <NavLink to="/log" icon="check" current={route.name === "log"}>
             Answered log
           </NavLink>
@@ -250,6 +262,10 @@ export function App() {
             <Reviews />
           ) : route.name === "review" ? (
             <ReviewViewer key={route.id} id={route.id} />
+          ) : route.name === "sparks" ? (
+            <Sparks />
+          ) : route.name === "spark" ? (
+            <SparkPage key={route.id} id={route.id} />
           ) : route.name === "log" ? (
             <Log />
           ) : route.name === "agents" ? (
