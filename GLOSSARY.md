@@ -175,3 +175,17 @@ _Avoid_: grid, gallery, thumbnails
 **Storage shim**:
 The stand-in for browser storage that the Hub puts into stored Contents; it keeps nothing between loads.
 _Avoid_: polyfill, overlay
+
+### Sparks
+
+**Spark**:
+An idea the Human captures in the Command Center, a title and a note they can edit at any time, kept until they hand it off to be carried out; it may name one of the Human's projects.
+_Avoid_: idea, note, todo, ticket
+
+**Handoff**:
+The Human taking a Spark's title and note out of the Hub to be carried out elsewhere: copied as markdown or as a ready-to-paste agent command; the Hub never starts the work itself.
+_Avoid_: dispatch, export, send
+
+**Captured / Handed off / Dropped**:
+A Spark's status: Captured when written down; Handed off after its first Handoff, though it can still be edited and handed off again, or set back to Captured by the Human; Dropped when the Human sets it aside, and back to Captured when they restore it, with no Handoff while Dropped.
+_Avoid_: new, in progress, done, archived

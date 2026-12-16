@@ -30,6 +30,16 @@ Confirmed on 2026-11-29 on the [Design Reviews map](https://github.com/jazhou-ad
 
 Element-anchored pins are not in v1; see the map's Out of scope. The throwaway viewer prototype is on branch [`prototype/design-review-viewer`](https://github.com/jazhou-adobe/hermes-hub/tree/prototype/design-review-viewer/prototype/design-review-viewer).
 
+## Sparks
+
+Decided on the [Sparks map](https://github.com/jazhou-adobe/hermes-hub/issues/68) (2026-12-15 to 2026-12-16). Brainstorms with an AI model were charted, then dropped by the Human.
+
+| Spec | Covers | Tickets |
+|---|---|---|
+| [sparks.md](sparks.md) | The Spark record and status, Handoff as markdown or an agent command and its history, the Sparks pages (layout A · Pages), quick capture with `i`, copying without a clipboard, `/cc/sparks*`, storage and backups | [#75](https://github.com/jazhou-adobe/hermes-hub/issues/75), [#76](https://github.com/jazhou-adobe/hermes-hub/issues/76), [#77](https://github.com/jazhou-adobe/hermes-hub/issues/77) |
+
+The throwaway screens prototype is on branch [`prototype/sparks-screens`](https://github.com/jazhou-adobe/hermes-hub/tree/prototype/sparks-screens/web/prototype/sparks).
+
 **Where the specs disagree, the later ticket wins.** Each spec's "Changes to other specs" section records what it amended. The table is in decision order.
 
 **Primary sources:**

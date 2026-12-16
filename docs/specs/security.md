@@ -91,6 +91,7 @@ Full behaviour: [Revision Contents](revision-contents.md).
 - **Lifecycle:** "Agent token" means the session token, so idempotency and supersede are scoped per session.
 - **Command Center:** frames stored Contents and Dev-server sources with the iframe attributes above, asks for frame URLs with `POST /cc/previews`, and opens `/cc/events` with a POSTed ticket.
 - **Operations:** the macOS fallback counts only `/cc/events` streams with a ticket as open tabs.
+- **Sparks** ([sparks.md](sparks.md)): `/cc/sparks*` and `/cc/projects` are Command Center routes under the same guard and Basic auth. Other devices over plain HTTP have no clipboard, so a Handoff there opens the copy-by-hand dialog.
 
 ## Out of scope
 

@@ -4,6 +4,8 @@ Status: **confirmed by the Human on 2026-11-20**, ticket [How should the Command
 
 **Amended by the Human on 2026-11-29** for Design Reviews ([#54](https://github.com/jazhou-adobe/hermes-hub/issues/54), fog defaults in [#55](https://github.com/jazhou-adobe/hermes-hub/issues/55)): the Revision card, Feed rules, the Feed shelf, notifications, Standby counts, the Design Reviews page and keys. The viewer itself is [design-review-viewer.md](design-review-viewer.md).
 
+**Amended for Sparks** ([sparks.md](sparks.md), [#77](https://github.com/jazhou-adobe/hermes-hub/issues/77)): the Sparks surface, the side-nav entry, the `i` key and the `spark` event.
+
 - **Evidence:** the throwaway prototype on branch [`prototype/command-center`](https://github.com/jazhou-adobe/hermes-hub/tree/prototype/command-center/prototype/command-center). It has five variants; the Human chose **feed**.
 - **Visual source:** the Flight Director 2169 design in [`jazhou-adobe/apollo-tokens`, `brands/hermes/design`](https://github.com/jazhou-adobe/apollo-tokens/tree/0b316ce29a5f18e14ddae1cfc4b2639a466ca9a1/brands/hermes/design) @ `0b316ce`, which includes the Command Center additions from the [additions brief](https://github.com/jazhou-adobe/apollo-tokens/blob/0b316ce29a5f18e14ddae1cfc4b2639a466ca9a1/brands/hermes/design/briefs/command-center-additions.md) (status: [command-center-additions-status.md](https://github.com/jazhou-adobe/apollo-tokens/blob/0b316ce29a5f18e14ddae1cfc4b2639a466ca9a1/brands/hermes/design/briefs/command-center-additions-status.md)). The gaps the build found and contributed are listed in [`web/preview/GAPS.md`](../../web/preview/GAPS.md).
 - **Builds on:** every other spec in [`docs/specs/`](README.md).
@@ -18,6 +20,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 | **Triage (Feed)** | Every Pending Round, fully expanded and answerable in place. This is the home page. |
 | **Round detail** `/rounds/<id>` | One Round at its own URL, opened from a notification, the log or a terminal link. |
 | **Design Reviews** `/reviews` | Every Design Review (status, latest Revision, N of M approved, open Comments, Drafts); a row opens the viewer at `/reviews/<dr_id>` ([viewer spec](design-review-viewer.md)). |
+| **Sparks** `/sparks` | The Human's own ideas (title, note, project), captured here or with `i` from any page, and handed off as markdown or an agent command; a row opens the Spark at `/sparks/<id>` ([Sparks spec](sparks.md)). The side nav counts Captured Sparks. |
 | **Answered log** | Ended Rounds: Outcome, who set each value, `suggested_by`, Delivered or "Not picked up", "Replaced by". |
 | **Agents** | The session roster (callsign, Live/Idle/Gone, pending count, Detection, resume handle, Forget), a **Forget N Gone** button in the page head when any session is Gone (one confirm dialog forgets every Gone session, each as a single Forget), plus a **Lanes** view: one lane per Agent session with its Pending Rounds. |
 | **Settings** | **Live:** notifications, quiet hours, sound, appearance, single-key shortcuts. **Read-only, from `config.toml`:** port, limits, Advisors, Auto-ask rules ([operations](hub-operations.md)). Storage size. There is no sign-in, no tokens and no exposure (security spec). |
@@ -92,6 +95,7 @@ This spec covers **behaviour only**: states, actions, order and keys. Visuals co
 | `[` | Show / hide the side nav |
 | `s` / `Shift+S` | Next / previous Standby scene, while the Feed is empty (Holding orbit → Planned hold → Deck secure → Today's sky → Night side) |
 | `b` / `c` / `t` / `f` | In the Design Review viewer: Board, comment, theme, full screen ([viewer keys](design-review-viewer.md#keys)); there `j`/`k`, `a`/`r` and `v` act on page × states and the viewport |
+| `i` | Capture a Spark, from any page ([Sparks spec](sparks.md#quick-capture-i-from-any-page)) |
 | `?` | Key map |
 
 - **The current Question** is the focused Question. Otherwise it is the first open, unanswered Question of the Round in view.
@@ -115,6 +119,8 @@ Notifications are suppressed while the Command Center tab is visible and focused
 ## Live updates
 
 The Command Center uses its own Human-scoped SSE stream (transports spec). On reconnect it refreshes in place and announces once ("Live · 2 new Rounds · 1 expired while offline").
+
+The stream also carries `spark` events (`{id, change}`) for every change to a Spark, so lists, Spark pages and the nav count refresh in place on every tab and device ([Sparks spec](sparks.md#live-updates)).
 
 ## Not in Phase 1
 
