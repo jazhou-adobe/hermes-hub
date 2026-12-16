@@ -1,6 +1,6 @@
 # Sparks (v1)
 
-Status: **draft for the Human's confirmation**, ticket [Land the confirmed Sparks spec on main and decompose it into build issues](https://github.com/jazhou-adobe/hermes-hub/issues/77) on the [Sparks map](https://github.com/jazhou-adobe/hermes-hub/issues/68). Decided in:
+Status: **confirmed by the Human on 2026-12-16** (Round `r_d93hrd1vchr2`, which also approved the details the spec filled in and the test seams), ticket [Land the confirmed Sparks spec on main and decompose it into build issues](https://github.com/jazhou-adobe/hermes-hub/issues/77) on the [Sparks map](https://github.com/jazhou-adobe/hermes-hub/issues/68). Decided in:
 - charting (Rounds `r_78ga1ay4c9rm`, `r_jjn45x45rd60`, `r_r4vrvcynpb9j`);
 - the rescope (`r_96zpwvabm08h`);
 - [What exactly does each Handoff form produce: markdown and the agent command?](https://github.com/jazhou-adobe/hermes-hub/issues/75);
