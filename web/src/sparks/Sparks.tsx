@@ -52,16 +52,23 @@ const readVariant = (search: string): Variant => {
 };
 
 /** A note (or its search snippet, `<mark>`s kept) as one line of plain text: the markdown syntax (fences, headings, list
- * and quote markers, emphasis, links) stripped. */
+ * and quote markers, emphasis, links) stripped, and its lines and list items joined by " · " (blank lines dropped; a
+ * line ending in ":" leads into the next with a space). */
 function plainNote(note: string): string {
   return note
     .replace(/```[^\n]*\n?/g, "")
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/gm, "")
-    .replace(/[*_~`]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+    .split("\n")
+    .map((line) =>
+      line
+        .replace(/^\s{0,3}(?:#{1,6}\s+|>\s?|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)/, "")
+        .replace(/[*_~`]+/g, "")
+        .replace(/\s+/g, " ")
+        .trim(),
+    )
+    .filter(Boolean)
+    .reduce((text, line) => (text ? `${text}${text.endsWith(":") ? " " : " · "}${line}` : line), "");
 }
 
 const DAY_MS = 86_400_000;
