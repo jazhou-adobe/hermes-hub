@@ -231,7 +231,7 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
   );
 
   test(
-    "Cards | Table: Cards by default, empty facts left out, the whole card opens the Spark, Table survives a reload",
+    "Cards | Projects | Table: Cards by default, empty facts left out, the whole card opens the Spark, Projects groups, Table survives a reload",
     async () => {
       const bare = await captured({ title: "Card view default check" });
       const full = await captured({ title: "Card with a project", note: "First line\n\n- item **one**\n- item two", project: PROJECT });
@@ -243,6 +243,7 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
         const pressed = () => page.$$eval(".hh-spark-view button", (bs) => bs.map((b) => [b.textContent!.trim(), b.getAttribute("aria-pressed")]));
         expect(await pressed()).toEqual([
           ["Cards", "true"],
+          ["Projects", "false"],
           ["Table", "false"],
         ]);
         expect(await page.$("tr[data-spark]")).toBeNull();
@@ -273,6 +274,21 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
         await page.waitForFunction((id) => location.pathname === `/sparks/${id}`, {}, bare.id);
         await page.goBack();
 
+        // Projects: one group per project in use, roots A–Z with No project last; a grouped card leaves out its project.
+        await (await page.waitForSelector("xpath/.//*[contains(@class, 'hh-spark-view')]/button[normalize-space(.)='Projects']"))!.click();
+        await page.waitForSelector(`section[data-spark-project="none"] li[data-spark="${bare.id}"]`);
+        const groups = await page.$$eval("section[data-spark-project]", (ss) =>
+          ss.map((s) => ({ project: s.getAttribute("data-spark-project"), head: s.querySelector("h2")!.textContent!, ids: [...s.querySelectorAll("li[data-spark]")].map((li) => li.getAttribute("data-spark")) })),
+        );
+        expect(groups.at(-1)!.project).toBe("none");
+        expect(groups.map((g) => g.project)).toEqual([...groups.map((g) => g.project).slice(0, -1).sort(), "none"]);
+        const mine = groups.find((g) => g.project === PROJECT)!;
+        expect(mine.ids).toContain(full.id);
+        expect(mine.head).toMatch(/^naplango · \d+ Sparks?$/);
+        expect(groups.flatMap((g) => g.ids).filter((id) => id === full.id)).toHaveLength(1);
+        expect(await page.$eval(`li[data-spark="${full.id}"]`, (li) => li.querySelector("h3") !== null && !li.querySelector(".hh-spark-card-fact[title]"))).toBe(true);
+        expect(await axe(page)).toEqual([]);
+
         // Table: the compact rows with their empty words, kept across a reload.
         await (await page.waitForSelector("xpath/.//*[contains(@class, 'hh-spark-view')]/button[normalize-space(.)='Table']"))!.click();
         await page.waitForSelector(`tr[data-spark="${bare.id}"]`);
@@ -284,6 +300,7 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
         await page.waitForSelector(`tr[data-spark="${bare.id}"]`);
         expect(await pressed()).toEqual([
           ["Cards", "false"],
+          ["Projects", "false"],
           ["Table", "true"],
         ]);
       } finally {

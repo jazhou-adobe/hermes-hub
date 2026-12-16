@@ -1926,6 +1926,18 @@ button.hh-log-calendar-day[data-selected='true'] {
   margin-inline-start: auto;
 }
 
+/* Gap: the Projects view's groups, each a heading with its root under it and its cards; groups sit further apart than a
+   group's head and its cards, so each reads as one block. */
+.hh-spark-groups {
+  gap: var(--hh-space-8);
+}
+.hh-spark-group-head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--hh-space-1);
+  min-width: 0;
+}
+
 /* Gap: the list of Spark cards (laid out by .hh-grid) carries no bullets or indent. */
 .hh-spark-cards {
   margin: 0;

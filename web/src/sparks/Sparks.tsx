@@ -30,18 +30,33 @@ function readFilters(search: string): Filters {
   };
 }
 
-/** How the list shows: cards (default) or the compact table. Per browser. */
-type View = "cards" | "table";
+/** How the list shows: cards (default), cards grouped by project, or the compact table. Per browser. */
+type View = "cards" | "projects" | "table";
+const VIEWS: { view: View; word: string }[] = [
+  { view: "cards", word: "Cards" },
+  { view: "projects", word: "Projects" },
+  { view: "table", word: "Table" },
+];
 const VIEW_KEY = "hermes-hub.sparks-view";
 
 function useView(): [View, (view: View) => void] {
-  const [view, setView] = useState<View>(() => (localStorage.getItem(VIEW_KEY) === "table" ? "table" : "cards"));
+  const [view, setView] = useState<View>(() => {
+    const stored = localStorage.getItem(VIEW_KEY);
+    return stored === "table" || stored === "projects" ? stored : "cards";
+  });
   const choose = useCallback((next: View) => {
     setView(next);
-    if (next === "table") localStorage.setItem(VIEW_KEY, "table");
-    else localStorage.removeItem(VIEW_KEY);
+    if (next === "cards") localStorage.removeItem(VIEW_KEY);
+    else localStorage.setItem(VIEW_KEY, next);
   }, []);
   return [view, choose];
+}
+
+/** The shown Sparks by project, in the order of the project chips (roots A–Z, No project last); each group newest captured first. */
+function byProject(sparks: SparkListEntry[], projects: (string | null)[]): { project: string | null; sparks: SparkListEntry[] }[] {
+  const groups = new Map<string | null, SparkListEntry[]>(projects.map((p) => [p, []]));
+  for (const s of sparks) groups.get(s.project)?.push(s);
+  return [...groups].filter(([, g]) => g.length > 0).map(([project, g]) => ({ project, sparks: g }));
 }
 
 /** A note (or its search snippet, `<mark>`s kept) as one line of plain text: the markdown syntax (fences, headings, list
@@ -77,22 +92,24 @@ function relativeDay(iso: string): string {
 }
 
 /** One Spark as a card: the title links to its page and, stretched over the card, makes the whole card its target. The
- * project and the last Handoff show only when there is one. */
-function SparkCard({ spark: s }: { spark: SparkListEntry }) {
+ * project and the last Handoff show only when there is one; in a project's group (`grouped`) the project is its heading,
+ * so the card leaves it out and its title is one heading level down. */
+function SparkCard({ spark: s, grouped = false }: { spark: SparkListEntry; grouped?: boolean }) {
   const to = `/sparks/${encodeURIComponent(s.id)}`;
   const excerpt = s.snippet ? renderSnippet(plainNote(s.snippet)) : plainNote(s.note);
+  const Title = grouped ? "h3" : "h2";
   return (
     <li className="hh-card hh-spark-card" data-spark={s.id}>
-      <h2 className="hh-heading-md hh-spark-card-title">
+      <Title className="hh-heading-md hh-spark-card-title">
         <a className="hh-link hh-spark-card-link" href={to} onClick={linkClick(to)}>
           {s.title_marked ? renderSnippet(s.title_marked) : s.title}
         </a>
-      </h2>
+      </Title>
       {excerpt ? <p className="hh-body-sm hh-spark-card-note">{excerpt}</p> : null}
       <div className="hh-spark-card-foot">
         <div className="hh-row">
           <SparkStatusBadge status={s.status} />
-          {s.project ? (
+          {s.project && !grouped ? (
             <span className="hh-mono-sm hh-spark-card-fact" title={s.project}>
               {projectFolder(s.project)}
             </span>
@@ -146,6 +163,7 @@ export function Sparks() {
   const [q, setQ] = useState(initial.q.trim());
   const [list, setList] = useState<SparkList | null>(null);
   const [view, setView] = useView();
+  const groups = useMemo(() => (list && view === "projects" ? byProject(list.sparks, list.projects) : []), [list, view]);
   const total = all === null ? null : all.counts.captured + all.counts.handed_off + all.counts.dropped;
   const empty = total === 0;
 
@@ -232,12 +250,11 @@ export function Sparks() {
         </span>
         {total ? (
           <span className="hh-row hh-spark-view" role="group" aria-label="View">
-            <button type="button" className="hh-chip" aria-pressed={view === "cards"} onClick={() => setView("cards")}>
-              {view === "cards" ? <Icon name="check" /> : null} Cards
-            </button>
-            <button type="button" className="hh-chip" aria-pressed={view === "table"} onClick={() => setView("table")}>
-              {view === "table" ? <Icon name="check" /> : null} Table
-            </button>
+            {VIEWS.map((v) => (
+              <button key={v.view} type="button" className="hh-chip" aria-pressed={view === v.view} onClick={() => setView(v.view)}>
+                {view === v.view ? <Icon name="check" /> : null} {v.word}
+              </button>
+            ))}
           </span>
         ) : null}
       </div>
@@ -378,6 +395,27 @@ export function Sparks() {
                 <SparkCard key={s.id} spark={s} />
               ))}
             </ul>
+          ) : view === "projects" ? (
+            <div className="hh-stack hh-spark-groups">
+              {groups.map((g, i) => {
+                const name = projectFolder(g.project);
+                return (
+                  <section key={g.project ?? "none"} className="hh-stack" aria-labelledby={`spark-group-${i}`} data-spark-project={g.project ?? "none"}>
+                    <div className="hh-spark-group-head">
+                      <h2 className="hh-heading-md" id={`spark-group-${i}`}>
+                        {name} <span className="hh-mono">· {plural(g.sparks.length, "Spark")}</span>
+                      </h2>
+                      {g.project ? <p className="hh-mono-sm hh-spark-root">{g.project}</p> : null}
+                    </div>
+                    <ul className="hh-spark-cards hh-grid" aria-label={`${name} Sparks, newest captured first`}>
+                      {g.sparks.map((s) => (
+                        <SparkCard key={s.id} spark={s} grouped />
+                      ))}
+                    </ul>
+                  </section>
+                );
+              })}
+            </div>
           ) : (
             <div className="hh-table-wrap" data-density="compact" role="region" tabIndex={0} aria-label="Sparks, newest captured first">
               <table className="hh-table">
