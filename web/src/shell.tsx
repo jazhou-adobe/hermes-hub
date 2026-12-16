@@ -8,13 +8,14 @@ import { hhmm, plural } from "./format.ts";
 import { Icon, type IconName } from "./icons.tsx";
 import { isTextField, KeyMapDialog, showKeyMap } from "./keys.tsx";
 import { Log } from "./log/Log.tsx";
-import { linkClick, parseRoute, usePath } from "./router.ts";
+import { linkClick, navigate, parseRoute, usePath } from "./router.ts";
+import { CaptureDialog } from "./sparks/Capture.tsx";
 import { Settings } from "./settings/Settings.tsx";
 import { SparkPage } from "./sparks/SparkPage.tsx";
 import { Sparks } from "./sparks/Sparks.tsx";
 import { dismissToast, openRound, useStore, type Toast } from "./store.ts";
 
-const TOAST_BADGE: Record<Exclude<Toast["kind"], "handoff">, { word: string; tone: string }> = {
+const TOAST_BADGE: Record<Exclude<Toast["kind"], "handoff" | "spark">, { word: string; tone: string }> = {
   new: { word: "New Round", tone: "pending" },
   lock: { word: "Lock in 15 s", tone: "warning" },
   suggestion: { word: "Suggestion ready", tone: "info" },
@@ -77,6 +78,27 @@ function Toasts() {
                 <Icon name="refresh" /> Retry
               </button>
             ) : null}
+            <button type="button" className="hh-button" data-variant="ghost" data-size="sm" onClick={() => dismissToast(t.id)}>
+              Dismiss<span className="hh-visually-hidden"> notification</span>
+            </button>
+          </div>
+        ) : t.kind === "spark" ? (
+          <div key={t.id} className="hh-toast">
+            <span className="hh-badge" data-tone="success">
+              <Icon name="check" /> Captured
+            </span>
+            <span className="hh-body-sm">{t.text}</span>
+            <button
+              type="button"
+              className="hh-button"
+              data-size="sm"
+              onClick={() => {
+                dismissToast(t.id);
+                navigate(`/sparks/${encodeURIComponent(t.sparkId)}`);
+              }}
+            >
+              <Icon name="arrow-right" /> Open
+            </button>
             <button type="button" className="hh-button" data-variant="ghost" data-size="sm" onClick={() => dismissToast(t.id)}>
               Dismiss<span className="hh-visually-hidden"> notification</span>
             </button>
@@ -315,6 +337,7 @@ export function App() {
       <Toasts />
       <LiveRegion />
       <KeyMapDialog />
+      <CaptureDialog />
     </>
   );
 }

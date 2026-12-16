@@ -13,7 +13,9 @@ export type Connection = "connecting" | "live" | "reconnecting" | "offline";
 export type Toast =
   | { id: number; kind: "new" | "lock" | "suggestion"; roundId: string; text: string }
   /** A Handoff's outcome: copied and recorded, or copied but not recorded (`retry` records it again). */
-  | { id: number; kind: "handoff"; text: string; retry: (() => void) | null };
+  | { id: number; kind: "handoff"; text: string; retry: (() => void) | null }
+  /** "Spark captured" after quick capture, with Open to the Spark page. */
+  | { id: number; kind: "spark"; sparkId: string; text: string };
 
 export interface State {
   rounds: FeedRoundView[];
@@ -139,6 +141,12 @@ export function handoffToast(text: string, retry: (() => void) | null = null): v
   announce(text);
 }
 
+/** Quick capture's confirmation: shown whatever the toasts setting says, like a Handoff's, since it confirms the Human's own action. */
+export function sparkToast(spark: SparkView): void {
+  set({ toasts: [...state.toasts, { id: ++toastId, kind: "spark" as const, sparkId: spark.id, text: "Spark captured" }].slice(-MAX_TOASTS) });
+  announce(`Spark captured: ${spark.title}`);
+}
+
 export function dismissToast(id: number): void {
   set({ toasts: state.toasts.filter((t) => t.id !== id) });
 }
@@ -246,9 +254,11 @@ export async function refreshSparks(): Promise<void> {
 export function sparkCaptured(spark: SparkView): void {
   const { handoffs: _, ...entry } = spark;
   const sparks = state.sparks ?? { sparks: [], counts: { captured: 0, handed_off: 0, dropped: 0 } };
+  // The `spark` event's refresh may have listed it already.
+  if (sparks.sparks.some((s) => s.id === spark.id)) return;
   set({
     sparks: {
-      sparks: [{ ...entry, last_handoff: null }, ...sparks.sparks.filter((s) => s.id !== spark.id)],
+      sparks: [{ ...entry, last_handoff: null }, ...sparks.sparks],
       counts: { ...sparks.counts, captured: sparks.counts.captured + 1 },
     },
   });

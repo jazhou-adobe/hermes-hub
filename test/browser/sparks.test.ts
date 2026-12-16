@@ -596,4 +596,102 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
     },
     30_000,
   );
+
+  test(
+    "quick capture: i on the Feed captures a Spark with a note and project, focus returns, Open goes to it, Esc cancels",
+    async () => {
+      writeProjects([PROJECT, OTHER]);
+      const page = await browser!.newPage();
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.goto(`${url}/`, { waitUntil: "load" });
+      await page.waitForFunction(() => /\d+ Captured/.test(document.querySelector('#side-nav a[href="/sparks"] .hh-side-nav-count')?.textContent ?? ""));
+      const before = Number((await navCount(page)).split(" ")[0]);
+      const open = () => page.$eval("#capture", (d) => (d as HTMLDialogElement).open);
+
+      // The key map lists i.
+      expect(await page.$eval("dialog[aria-labelledby=keymap-h]", (d) => d.textContent)).toContain("Capture a Spark, from any page");
+
+      // i opens it with the title focused; axe is clean with it open.
+      await page.focus('#side-nav a[href="/log"]');
+      await page.keyboard.press("i");
+      await page.waitForFunction(() => (document.getElementById("capture") as HTMLDialogElement).open);
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("capture-title");
+      await page.waitForFunction(() => document.querySelectorAll("#capture-project option").length === 3);
+      expect(await axe(page)).toEqual([]);
+
+      // An empty title is refused in place.
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("#capture-err");
+      expect(await open()).toBe(true);
+      expect(await page.$eval("#capture-title", (el) => el.getAttribute("aria-invalid"))).toBe("true");
+
+      // Title, a markdown note, a project; ⌘↵ from the note captures.
+      await page.type("#capture-title", "Pin a Round to the top of the Feed");
+      await page.type("#capture-note", "Keep the **one** I care about in view.");
+      await page.select("#capture-project", OTHER);
+      expect(await page.$eval("#capture-project-hint", (el) => el.textContent)).toBe(OTHER);
+      await page.focus("#capture-note");
+      await page.keyboard.down("Meta");
+      await page.keyboard.press("Enter");
+      await page.keyboard.up("Meta");
+      await page.waitForFunction(() => !(document.getElementById("capture") as HTMLDialogElement).open);
+
+      // Focus is back on the link; the toast offers Open; the nav counts it at once.
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("href"))).toBe("/log");
+      await page.waitForFunction(() => document.querySelector(".hh-toast-region")?.textContent?.includes("Spark captured"));
+      expect(await navCount(page)).toBe(`${before + 1} Captured`);
+      const list = (await (await fetch(`${url}/cc/sparks`)).json()) as { sparks: { id: string; title: string; note: string; project: string | null }[] };
+      const spark = list.sparks[0]!;
+      expect(spark).toMatchObject({ title: "Pin a Round to the top of the Feed", note: "Keep the **one** I care about in view.", project: OTHER });
+
+      // Opened again, the fields are empty; Esc cancels and captures nothing.
+      await page.keyboard.press("i");
+      await page.waitForFunction(() => (document.getElementById("capture") as HTMLDialogElement).open);
+      expect(await page.$eval("#capture-title", (el) => (el as HTMLInputElement).value)).toBe("");
+      expect(await page.$eval("#capture-note", (el) => (el as HTMLTextAreaElement).value)).toBe("");
+      expect(await page.$$("#capture-err")).toHaveLength(0);
+      await page.type("#capture-title", "Never mind");
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !(document.getElementById("capture") as HTMLDialogElement).open);
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("href"))).toBe("/log");
+      expect(((await (await fetch(`${url}/cc/sparks`)).json()) as { sparks: unknown[] }).sparks).toHaveLength(list.sparks.length);
+
+      // The toast's Open goes to the Spark page.
+      await clickButton(page, "Open");
+      await page.waitForSelector("#spark-note-h");
+      expect(new URL(page.url()).pathname).toBe(`/sparks/${spark.id}`);
+      expect(await page.$eval("#spark-h", (el) => el.textContent)).toBe("Pin a Round to the top of the Feed");
+
+      // i typed into a text field just types.
+      await page.goto(`${url}/sparks`, { waitUntil: "load" });
+      await page.waitForSelector("#cap-title");
+      await page.click("#cap-title");
+      await page.keyboard.type("ink");
+      expect(await page.$eval("#cap-title", (el) => (el as HTMLInputElement).value)).toBe("ink");
+      expect(await open()).toBe(false);
+      await page.close();
+      writeProjects([PROJECT]);
+    },
+    60_000,
+  );
+
+  test(
+    "quick capture: with single-key shortcuts off, i opens nothing",
+    async () => {
+      const put = (shortcuts: boolean) => fetch(`${url}/cc/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ shortcuts }) });
+      expect((await put(false)).status).toBe(200);
+      const page = await browser!.newPage();
+      try {
+        await page.goto(`${url}/`, { waitUntil: "load" });
+        await page.waitForFunction(() => document.querySelector("dialog[aria-labelledby=keymap-h]")?.textContent?.includes("Single-key shortcuts are off"));
+        await page.keyboard.press("i");
+        await new Promise((r) => setTimeout(r, 200));
+        expect(await page.$eval("#capture", (d) => (d as HTMLDialogElement).open)).toBe(false);
+      } finally {
+        await page.close();
+        await put(true);
+      }
+    },
+    30_000,
+  );
 });
