@@ -14,7 +14,7 @@ import { SparkPage } from "./sparks/SparkPage.tsx";
 import { Sparks } from "./sparks/Sparks.tsx";
 import { dismissToast, openRound, useStore, type Toast } from "./store.ts";
 
-const TOAST_BADGE: Record<Toast["kind"], { word: string; tone: string }> = {
+const TOAST_BADGE: Record<Exclude<Toast["kind"], "handoff">, { word: string; tone: string }> = {
   new: { word: "New Round", tone: "pending" },
   lock: { word: "Lock in 15 s", tone: "warning" },
   suggestion: { word: "Suggestion ready", tone: "info" },
@@ -57,28 +57,53 @@ function Toasts() {
   if (toasts.length === 0) return null;
   return (
     <section className="hh-toast-region" data-placement="top" aria-label="Notifications">
-      {toasts.map((t) => (
-        <div key={t.id} className="hh-toast">
-          <span className="hh-badge" data-tone={TOAST_BADGE[t.kind].tone}>
-            {TOAST_BADGE[t.kind].word}
-          </span>
-          <span className="hh-body-sm">{t.text}</span>
-          <button
-            type="button"
-            className="hh-button"
-            data-size="sm"
-            onClick={() => {
-              dismissToast(t.id);
-              openRound(t.roundId);
-            }}
-          >
-            <Icon name="arrow-right" /> Open
-          </button>
-          <button type="button" className="hh-button" data-variant="ghost" data-size="sm" onClick={() => dismissToast(t.id)}>
-            Dismiss<span className="hh-visually-hidden"> notification</span>
-          </button>
-        </div>
-      ))}
+      {toasts.map((t) =>
+        t.kind === "handoff" ? (
+          <div key={t.id} className="hh-toast" data-tone={t.retry ? "warning" : undefined}>
+            <span className="hh-badge" data-tone={t.retry ? "warning" : "success"}>
+              <Icon name={t.retry ? "copy" : "check"} /> {t.retry ? "Not recorded" : "Copied"}
+            </span>
+            <span className="hh-body-sm">{t.text}</span>
+            {t.retry ? (
+              <button
+                type="button"
+                className="hh-button"
+                data-size="sm"
+                onClick={() => {
+                  dismissToast(t.id);
+                  t.retry?.();
+                }}
+              >
+                <Icon name="refresh" /> Retry
+              </button>
+            ) : null}
+            <button type="button" className="hh-button" data-variant="ghost" data-size="sm" onClick={() => dismissToast(t.id)}>
+              Dismiss<span className="hh-visually-hidden"> notification</span>
+            </button>
+          </div>
+        ) : (
+          <div key={t.id} className="hh-toast">
+            <span className="hh-badge" data-tone={TOAST_BADGE[t.kind].tone}>
+              {TOAST_BADGE[t.kind].word}
+            </span>
+            <span className="hh-body-sm">{t.text}</span>
+            <button
+              type="button"
+              className="hh-button"
+              data-size="sm"
+              onClick={() => {
+                dismissToast(t.id);
+                openRound(t.roundId);
+              }}
+            >
+              <Icon name="arrow-right" /> Open
+            </button>
+            <button type="button" className="hh-button" data-variant="ghost" data-size="sm" onClick={() => dismissToast(t.id)}>
+              Dismiss<span className="hh-visually-hidden"> notification</span>
+            </button>
+          </div>
+        ),
+      )}
     </section>
   );
 }

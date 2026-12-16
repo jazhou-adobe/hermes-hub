@@ -9,12 +9,14 @@ import type {
   ReviewListEntry,
   ReviewViewerView,
   RoundDetail,
+  SparkHandoffResult,
   SparkList,
   SparkView,
   StorageInfo,
 } from "../../src/hub/engine.ts";
 import type { CommentDraftsDoc, Draft, DismissInput, RedirectInput, RevisionSendInput, SendInput } from "../../src/schema/validate.ts";
 import type { HubSettings } from "../../src/settings.ts";
+import type { SparkAgent } from "../../src/spark-handoff.ts";
 
 async function problemDetail(res: Response): Promise<string> {
   try {
@@ -146,6 +148,12 @@ export async function editSpark(id: string, input: { title?: string; note?: stri
 /** Drop, Set back to Captured or Restore. */
 export async function setSparkStatus(id: string, to: "captured" | "dropped"): Promise<SparkView> {
   const res = await fetch(`/cc/sparks/${encodeURIComponent(id)}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to }) });
+  if (!res.ok) throw new Error(await problemDetail(res));
+  return res.json();
+}
+/** Records a Handoff from the stored Spark (after the Command Center copied its own text): the Handoff, the markdown and the Spark after it. */
+export async function recordHandoff(id: string, input: { form: "markdown" } | { form: "agent_command"; agent: SparkAgent }): Promise<SparkHandoffResult> {
+  const res = await fetch(`/cc/sparks/${encodeURIComponent(id)}/handoffs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(input) });
   if (!res.ok) throw new Error(await problemDetail(res));
   return res.json();
 }

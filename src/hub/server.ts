@@ -465,6 +465,11 @@ export async function startServer(
       "/cc/sparks/:id/status": {
         POST: handle<"/cc/sparks/:id/status">(async (req) => Response.json(engine.setSparkStatus(req.params.id, await jsonBody(req, "invalid_spark")))),
       },
+      "/cc/sparks/:id/handoffs": {
+        POST: handle<"/cc/sparks/:id/handoffs">(async (req) =>
+          Response.json(engine.handOffSpark(req.params.id, await jsonBody(req, "invalid_spark")), { status: 201 }),
+        ),
+      },
       "/cc/sparks/:id/delete": {
         POST: handle<"/cc/sparks/:id/delete">((req) => Response.json(engine.deleteSpark(req.params.id))),
       },

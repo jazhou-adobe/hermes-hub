@@ -349,8 +349,75 @@ describe("Sparks: delete (Engine)", () => {
   });
 });
 
+describe("Sparks: Handoffs (Engine)", () => {
+  test("a Handoff records the form, agent and a snapshot of the stored Spark, and returns it with the markdown", () => {
+    const { engine, clock } = newEngine();
+    const spark = engine.captureSpark({ title: "Group Feed Rounds by project", note: "One column per project.", project: HUB }, PROJECTS);
+    clock.advance(30);
+    const result = engine.handOffSpark(spark.id, { form: "agent_command", agent: "claude" });
+    const first = { at: "2026-12-16T09:00:30.000Z", form: "agent_command", agent: "claude", title: "Group Feed Rounds by project", note: "One column per project.", project: HUB } as const;
+    expect(result.handoff).toEqual(first);
+    expect(result.markdown).toBe("# Group Feed Rounds by project\n\nOne column per project.\n\nProject: /Users/me/projects/hermes-hub");
+    expect(result.spark).toEqual(engine.spark(spark.id));
+
+    // Later edits leave the snapshot as copied; the next Handoff snapshots the new values.
+    clock.advance(30);
+    engine.editSpark(spark.id, { note: "", project: null }, PROJECTS);
+    clock.advance(30);
+    const again = engine.handOffSpark(spark.id, { form: "markdown" });
+    expect(again.markdown).toBe("# Group Feed Rounds by project");
+    const second = { at: "2026-12-16T09:01:30.000Z", form: "markdown", agent: null, title: "Group Feed Rounds by project", note: "", project: null } as const;
+    expect(engine.spark(spark.id).handoffs).toEqual([first, second]);
+    expect(engine.sparkList().sparks[0]!.last_handoff).toEqual({ at: "2026-12-16T09:01:30.000Z", form: "markdown", agent: null });
+  });
+
+  test("the first Handoff moves Captured → Handed off (updated_at moves); a Handoff again keeps it Handed off", () => {
+    const { engine, clock } = newEngine();
+    const spark = engine.captureSpark({ title: "Moves on" }, PROJECTS);
+    clock.advance(10);
+    const handed = engine.handOffSpark(spark.id, { form: "agent_command", agent: "omp" }).spark;
+    expect(handed.status).toBe("handed_off");
+    expect(handed.updated_at).toBe("2026-12-16T09:00:10.000Z");
+    clock.advance(10);
+    const again = engine.handOffSpark(spark.id, { form: "agent_command", agent: "codex" }).spark;
+    expect(again.status).toBe("handed_off");
+    expect(again.updated_at).toBe("2026-12-16T09:00:10.000Z");
+    expect(again.handoffs.map((h) => h.agent)).toEqual(["omp", "codex"]);
+    expect(engine.sparkList().counts).toEqual({ captured: 0, handed_off: 1, dropped: 0 });
+  });
+
+  test("a Dropped Spark is refused with spark_dropped, even for an invalid body; nothing is recorded", () => {
+    const { engine } = newEngine();
+    const spark = engine.captureSpark({ title: "Set aside" }, PROJECTS);
+    engine.setSparkStatus(spark.id, { to: "dropped" });
+    expect(refusal(() => engine.handOffSpark(spark.id, { form: "markdown" })).code).toBe("spark_dropped");
+    expect(refusal(() => engine.handOffSpark(spark.id, { form: "pdf" })).code).toBe("spark_dropped");
+    expect(engine.spark(spark.id)).toMatchObject({ status: "dropped", handoffs: [] });
+    expect(refusal(() => engine.handOffSpark("sp_000000000000", { form: "markdown" })).code).toBe("spark_not_found");
+  });
+
+  test("form and agent are validated: invalid_spark names the field", () => {
+    const { engine } = newEngine();
+    const spark = engine.captureSpark({ title: "Checked" }, PROJECTS);
+    const cases: [unknown, string][] = [
+      [null, "form"],
+      [{}, "form"],
+      [{ form: "pdf" }, "form"],
+      [{ form: "agent_command" }, "agent"],
+      [{ form: "agent_command", agent: "gemini" }, "agent"],
+      [{ form: "markdown", agent: "claude" }, "agent"],
+    ];
+    for (const [body, field] of cases) {
+      const err = refusal(() => engine.handOffSpark(spark.id, body));
+      expect([err.code, err.extra.field]).toEqual(["invalid_spark", field]);
+    }
+    expect(engine.spark(spark.id)).toMatchObject({ status: "captured", handoffs: [] });
+    expect(engine.handOffSpark(spark.id, { form: "markdown", agent: null }).handoff.agent).toBeNull();
+  });
+});
+
 describe("Sparks: spark events (Engine)", () => {
-  test("capture, edit, status and delete each emit {id, change}; refusals and no-op edits emit nothing", () => {
+  test("capture, edit, status, Handoff and delete each emit {id, change}; refusals and no-op edits emit nothing", () => {
     const { engine } = newEngine();
     const seen: unknown[] = [];
     engine.subscribe((e) => {
@@ -364,13 +431,17 @@ describe("Sparks: spark events (Engine)", () => {
     engine.setSparkStatus(id, { to: "dropped" });
     refusal(() => engine.editSpark(id, { title: "Refused" }, PROJECTS));
     engine.setSparkStatus(id, { to: "captured" });
+    engine.handOffSpark(id, { form: "markdown" });
+    refusal(() => engine.handOffSpark(id, { form: "pdf" }));
     engine.setSparkStatus(id, { to: "dropped" });
+    refusal(() => engine.handOffSpark(id, { form: "markdown" }));
     engine.deleteSpark(id);
     expect(seen).toEqual([
       { type: "spark", id, change: "captured" },
       { type: "spark", id, change: "edited" },
       { type: "spark", id, change: "status" },
       { type: "spark", id, change: "status" },
+      { type: "spark", id, change: "handoff" },
       { type: "spark", id, change: "status" },
       { type: "spark", id, change: "deleted" },
     ]);
@@ -527,6 +598,36 @@ describe("Sparks: /cc/sparks", () => {
     }
   });
 
+  test("POST /cc/sparks/<id>/handoffs records a Handoff and returns it with the markdown; GET returns the history", async () => {
+    const url = await up();
+    const spark = await (await capture(url, { title: "Offline mode", note: "Cache `$next` tests", project: NAPLANGO })).json();
+    const res = await post(url, `/cc/sparks/${spark.id}/handoffs`, { form: "agent_command", agent: "codex" });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.handoff).toMatchObject({ form: "agent_command", agent: "codex", title: "Offline mode", note: "Cache `$next` tests", project: NAPLANGO });
+    expect(body.markdown).toBe("# Offline mode\n\nCache `$next` tests\n\nProject: /Users/me/projects/naplango");
+    expect(body.spark.status).toBe("handed_off");
+
+    const one = await (await fetch(`${url}/cc/sparks/${spark.id}`)).json();
+    expect(one.handoffs).toEqual([body.handoff]);
+    const list = await (await fetch(`${url}/cc/sparks`)).json();
+    expect(list.sparks[0].last_handoff).toEqual({ at: body.handoff.at, form: "agent_command", agent: "codex" });
+
+    const bad = await post(url, `/cc/sparks/${spark.id}/handoffs`, { form: "agent_command", agent: "gemini" });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ code: "invalid_spark", field: "agent" });
+    const notJson = await fetch(`${url}/cc/sparks/${spark.id}/handoffs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{" });
+    expect(notJson.status).toBe(400);
+    expect((await notJson.json()).code).toBe("invalid_spark");
+    await post(url, `/cc/sparks/${spark.id}/status`, { to: "dropped" });
+    const dropped = await post(url, `/cc/sparks/${spark.id}/handoffs`, { form: "markdown" });
+    expect(dropped.status).toBe(409);
+    expect((await dropped.json()).code).toBe("spark_dropped");
+    const missing = await post(url, "/cc/sparks/sp_000000000000/handoffs", { form: "markdown" });
+    expect(missing.status).toBe(404);
+    expect((await missing.json()).code).toBe("spark_not_found");
+  });
+
   test("GET /cc/projects serves the projects.json roots, read fresh on each request", async () => {
     const url = await up();
     expect((await (await fetch(`${url}/cc/projects`)).json()).projects.map((p: { root: string }) => p.root)).toEqual(PROJECTS);
@@ -537,16 +638,17 @@ describe("Sparks: /cc/sparks", () => {
     expect((await (await patch(url, spark.id, { project: NAPLANGO })).json()).code).toBe("unknown_project");
   });
 
-  test("two /cc/events subscribers each see the spark event of a capture, edit, status change and delete", async () => {
+  test("two /cc/events subscribers each see the spark event of a capture, edit, Handoff, status change and delete", async () => {
     const url = await up();
     const [one, two] = [await sparkEvents(url), await sparkEvents(url)];
     const spark = await (await capture(url, { title: "Seen everywhere" })).json();
     await patch(url, spark.id, { note: "Edited" });
+    await post(url, `/cc/sparks/${spark.id}/handoffs`, { form: "markdown" });
     await post(url, `/cc/sparks/${spark.id}/status`, { to: "dropped" });
     await post(url, `/cc/sparks/${spark.id}/delete`);
-    const expected = ["captured", "edited", "status", "deleted"].map((change) => ({ type: "spark", id: spark.id, change }));
-    expect(await one.take(4)).toEqual(expected);
-    expect(await two.take(4)).toEqual(expected);
+    const expected = ["captured", "edited", "handoff", "status", "deleted"].map((change) => ({ type: "spark", id: spark.id, change }));
+    expect(await one.take(5)).toEqual(expected);
+    expect(await two.take(5)).toEqual(expected);
   });
 
   test("/sparks and /sparks/<id> serve the Command Center page", async () => {

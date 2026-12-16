@@ -1,4 +1,5 @@
-import type { SparkStatus } from "../../../src/hub/engine.ts";
+import type { SparkHandoff, SparkStatus } from "../../../src/hub/engine.ts";
+import type { SparkAgent } from "../../../src/spark-handoff.ts";
 import { Icon, type IconName } from "../icons.tsx";
 
 const STATUS: Record<SparkStatus, { word: string; tone?: string; icon: IconName }> = {
@@ -19,6 +20,14 @@ export function SparkStatusBadge({ status }: { status: SparkStatus }) {
       <Icon name={s.icon} /> {s.word}
     </span>
   );
+}
+
+/** The agents' names in the Handoff menu, history and list. */
+export const AGENT_LABEL: Record<SparkAgent, string> = { claude: "Claude Code", codex: "Codex", omp: "omp" };
+
+/** What a Handoff copied: "Markdown" or "Claude Code command". */
+export function handoffFormWord(h: Pick<SparkHandoff, "form" | "agent">): string {
+  return h.form === "agent_command" && h.agent ? `${AGENT_LABEL[h.agent]} command` : "Markdown";
 }
 
 /** A project root by its folder name (`…/hermes-hub` → `hermes-hub`), or "No project". */

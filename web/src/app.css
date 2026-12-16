@@ -1882,6 +1882,44 @@ button.hh-log-calendar-day[data-selected='true'] {
   overflow-wrap: anywhere;
 }
 
+/* Gap: the Handoff menu's drop-down holds the .hh-menu and, under it, a preview of what the highlighted item copies.
+   .hh-menu positions itself under its button; inside this wrapper it flows, and the wrapper takes its place. The system's
+   .hh-popover is a toggletip on its own button and has no "preview beside a menu" form. */
+.hh-spark-handoff-drop {
+  position: absolute;
+  top: calc(100% + var(--hh-space-1));
+  inset-inline-start: 0;
+  z-index: var(--hh-layer-dropdown);
+  display: grid;
+  justify-items: start;
+  gap: var(--hh-space-1);
+}
+
+.hh-spark-handoff-drop > .hh-menu {
+  position: static;
+}
+
+.hh-spark-handoff-drop .hh-divider {
+  margin-block: var(--hh-space-1);
+}
+
+/* Gap: the preview is wide enough for a heredoc command, not the popover's explanation width. */
+.hh-spark-handoff-drop > .hh-popover {
+  width: min(calc(100vw - var(--hh-space-8)), var(--hh-overlay-dialog-width));
+}
+
+/* Gap: copied text (a command, markdown, a snapshot's note) wraps instead of scrolling, so all of it reads at a glance. */
+.hh-spark-copy-text pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Gap: an entry's snapshot row in the Handoff history spans the table under its entry; the row carries no cell padding
+   of its own beyond the table's, and the disclosure's rule is the only line between entry and snapshot. */
+.hh-spark-snapshot-row > td {
+  padding-block-start: 0;
+}
+
 /* ---------- Simplified surfaces (v3, owner request 2026-12-14) ----------
    Fewer lines: the strip holder, the recommended and chosen option boundaries, alerts and focus keep their edges; every
    other section rule, row frame and routine shadow goes, and spacing or a surface token separates content instead.

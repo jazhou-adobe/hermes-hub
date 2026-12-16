@@ -3,7 +3,9 @@
  * Enter capturing a Spark that appears at the top as Captured and counts in the side nav, a row
  * opening the Spark page (breadcrumbs, status, times, rendered note, project), Not found; the title
  * edited in place, the note editor (⌘↵, Esc, "Changed on another device"), the project select, Drop,
- * Restore, Set back to Captured and Delete with two pages in step; and axe on each page.
+ * Restore, Set back to Captured and Delete with two pages in step; the Handoff menu (#81: order, Last used,
+ * the preview, the clipboard written inside the click, the toasts, Retry, the history and its snapshots, the
+ * copy-by-hand dialog when the clipboard refuses or is missing, no menu while Dropped); and axe on each page.
  * Opt-in: `HERMES_BROWSER_TESTS=1 bun test test/browser/sparks.test.ts`.
  */
 import { Database } from "bun:sqlite";
@@ -30,6 +32,8 @@ function freePort(): number {
 }
 
 async function axe(page: Page): Promise<string[]> {
+  // Contrast is measured once overlays have finished popping in (a dialog enters from opacity 0).
+  await page.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished)));
   await page.evaluate(await Bun.file(require.resolve("axe-core/axe.min.js")).text());
   return page.evaluate(async () => {
     const injected = window as unknown as { axe: typeof AxeCore };
@@ -46,6 +50,48 @@ const buttons = (page: Page) => page.$$eval("[role=group][aria-label='Spark acti
 async function clickButton(page: Page, label: string): Promise<void> {
   const handle = await page.waitForSelector(`xpath/.//button[normalize-space(.)='${label}' and not(@disabled)]`);
   await handle!.click();
+}
+
+/**
+ * Replaces `navigator.clipboard`: "ok" accepts each write, "refuse" rejects it, "missing" takes the clipboard away.
+ * Each write is kept with the event it ran in: `click` only when it was written synchronously inside the click.
+ */
+async function stubClipboard(page: Page, mode: "ok" | "refuse" | "missing"): Promise<void> {
+  await page.evaluate((mode) => {
+    const w = window as unknown as { copies: { text: string; during: string | undefined }[] };
+    w.copies = [];
+    const clipboard =
+      mode === "missing"
+        ? undefined
+        : {
+            writeText(text: string): Promise<void> {
+              w.copies.push({ text, during: window.event?.type });
+              return mode === "ok" ? Promise.resolve() : Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
+            },
+          };
+    Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
+  }, mode);
+}
+const copies = (page: Page) => page.evaluate(() => (window as unknown as { copies: { text: string; during: string | undefined }[] }).copies);
+const menuItems = (page: Page) => page.$$eval("#handoff-menu [role=menuitem]", (els) => els.map((el) => el.textContent!.replace(/\s+/g, " ").trim()));
+const focusedText = (page: Page) => page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, " ").trim());
+const preview = (page: Page) => page.$eval("#handoff-preview", (el) => el.textContent!);
+/** The Handoff history's rows, newest first: Form and Project (Copied is a time). */
+const historyRows = (page: Page) => page.$$eval("tr[data-handoff]", (trs) => trs.map((tr) => [...tr.querySelectorAll("td")].slice(1).map((td) => td.textContent!.trim())));
+const toastText = (page: Page) => page.$eval(".hh-toast-region", (el) => el.textContent ?? "").catch(() => "");
+const statusWord = (page: Page) => page.$eval(".hh-page-head .hh-badge", (el) => el.textContent!.trim());
+/** The agent command a Handoff copies for `markdown`: any fresh SPARK_ delimiter, the markdown byte for byte. */
+function commandFor(agent: string, markdown: string): RegExp {
+  const literal = markdown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`^${agent} "\\$\\(cat <<'(SPARK_[0-9a-z]{6})'\\n${literal}\\n\\1\\n\\)"$`);
+}
+async function openMenu(page: Page): Promise<void> {
+  await page.click("#handoff-btn");
+  await page.waitForSelector("#handoff-menu");
+}
+async function chooseItem(page: Page, label: string): Promise<void> {
+  const item = await page.waitForSelector(`xpath/.//*[@id='handoff-menu']/button[starts-with(normalize-space(.), '${label}')]`);
+  await item!.click();
 }
 
 function writeProjects(roots: string[]): void {
@@ -297,7 +343,7 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
       await clickButton(two, "Restore");
       for (const page of [one, two]) {
         await page.waitForFunction(() => document.querySelector(".hh-page-head .hh-badge")?.textContent?.trim() === "Captured", { polling: 100 });
-        expect(await buttons(page)).toEqual(["Drop"]);
+        expect(await buttons(page)).toEqual(["Handoff", "Drop"]);
       }
       await one.waitForFunction((n) => document.querySelector('#side-nav a[href="/sparks"] .hh-side-nav-count')?.textContent?.trim() === `${n} Captured`, { polling: 100 }, captured0);
 
@@ -342,14 +388,210 @@ describe.skipIf(!enabled)("Sparks (Chrome)", () => {
       await page.setViewport({ width: 1440, height: 900 });
       await page.goto(`${url}/sparks/${spark.id}`, { waitUntil: "load" });
       await page.waitForFunction(() => document.querySelector(".hh-page-head .hh-badge")?.textContent?.trim() === "Handed off");
-      expect(await buttons(page)).toEqual(["Set back to Captured", "Drop"]);
+      expect(await buttons(page)).toEqual(["Handoff", "Set back to Captured", "Drop"]);
       expect(await page.$("#spark-note-edit")).not.toBeNull();
       expect(await axe(page)).toEqual([]);
       await clickButton(page, "Set back to Captured");
       await page.waitForFunction(() => document.querySelector(".hh-page-head .hh-badge")?.textContent?.trim() === "Captured");
-      expect(await buttons(page)).toEqual(["Drop"]);
+      expect(await buttons(page)).toEqual(["Handoff", "Drop"]);
       const facts = await page.$eval(".hh-dl", (dl) => [...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent!.trim()]));
       expect(Object.fromEntries(facts)).toMatchObject({ Status: "Captured", Handoffs: "1" });
+      await page.close();
+    },
+    30_000,
+  );
+  test(
+    "the Handoff menu: order and Last used, the preview, the clipboard written in the click, the toast, Handed off, history and snapshot",
+    async () => {
+      const title = "Group Feed Rounds by project";
+      const note = "One column per project; it costs `$5` and \"quotes\" stay.";
+      const markdown = `# ${title}\n\n${note}\n\nProject: ${PROJECT}`;
+      const spark = await captured({ title, note, project: PROJECT });
+      const page = await browser!.newPage();
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.goto(`${url}/sparks/${spark.id}`, { waitUntil: "load" });
+      await page.evaluate(() => localStorage.removeItem("hermes-hub.spark-last-agent"));
+      await page.reload({ waitUntil: "load" });
+      await page.waitForSelector("#handoff-btn");
+      await page.waitForFunction(() => document.querySelector(".hh-connection")?.textContent?.includes("Live"), { polling: 100 });
+      await stubClipboard(page, "ok");
+
+      // Captured: Handoff leads the actions as the primary button; no history yet.
+      expect(await buttons(page)).toEqual(["Handoff", "Drop"]);
+      expect(await page.$eval("#handoff-btn", (b) => [b.getAttribute("data-variant"), b.getAttribute("aria-haspopup"), b.getAttribute("aria-expanded")])).toEqual(["primary", "menu", "false"]);
+      expect(await page.$eval("[aria-labelledby=spark-hist-h]", (el) => el.textContent)).toContain("No Handoffs yet. Copy the Spark from Handoff to record the first.");
+
+      // The menu: Claude Code, Codex, omp, then markdown; the first item focused, its exact text previewed.
+      await openMenu(page);
+      expect(await page.$eval("#handoff-btn", (b) => b.getAttribute("aria-expanded"))).toBe("true");
+      expect(await menuItems(page)).toEqual(["Copy Claude Code command", "Copy Codex command", "Copy omp command", "Copy as markdown"]);
+      await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", { polling: 100 });
+      expect(await focusedText(page)).toBe("Copy Claude Code command");
+      expect(await page.$eval("#handoff-preview-h", (el) => el.textContent)).toBe("Copies · Claude Code command");
+      expect(await preview(page)).toMatch(commandFor("claude", markdown));
+      expect(await axe(page)).toEqual([]);
+      // Arrow keys move the highlight and the preview with it; Escape closes back to the button.
+      await page.keyboard.press("ArrowUp");
+      await page.waitForFunction(() => document.querySelector("#handoff-preview-h")?.textContent === "Copies · Markdown", { polling: 100 });
+      expect(await preview(page)).toBe(markdown);
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("#handoff-menu"), { polling: 100 });
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("handoff-btn");
+
+      // Enter on Codex copies exactly the previewed command, inside the event; the toast confirms the Handoff.
+      await openMenu(page);
+      await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", { polling: 100 });
+      await page.keyboard.press("ArrowDown");
+      await page.waitForFunction(() => document.querySelector("#handoff-preview-h")?.textContent === "Copies · Codex command", { polling: 100 });
+      const codex = await preview(page);
+      expect(codex).toMatch(commandFor("codex", markdown));
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => document.querySelector(".hh-toast-region")?.textContent?.includes("Codex command copied · Handoff recorded"), { polling: 100 });
+      expect(await copies(page)).toEqual([{ text: codex, during: "click" }]);
+      expect(await page.$("#handoff-menu")).toBeNull();
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("handoff-btn");
+
+      // Captured → Handed off; the history has the entry; the menu stays for another Handoff.
+      await page.waitForFunction(() => document.querySelector(".hh-page-head .hh-badge")?.textContent?.trim() === "Handed off", { polling: 100 });
+      expect(await buttons(page)).toEqual(["Handoff", "Set back to Captured", "Drop"]);
+      await page.waitForSelector("tr[data-handoff]");
+      expect(await historyRows(page)).toEqual([["Codex command", "naplango"]]);
+      expect(await axe(page)).toEqual([]);
+
+      // Again: Codex leads, marked Last used; the mouse chooses Copy as markdown.
+      await openMenu(page);
+      expect(await menuItems(page)).toEqual(["Copy Codex command Last used", "Copy Claude Code command", "Copy omp command", "Copy as markdown"]);
+      await chooseItem(page, "Copy as markdown");
+      await page.waitForFunction(() => document.querySelector(".hh-toast-region")?.textContent?.includes("Markdown copied · Handoff recorded"), { polling: 100 });
+      expect((await copies(page))[1]).toEqual({ text: markdown, during: "click" });
+      await page.waitForFunction(() => document.querySelectorAll("tr[data-handoff]").length === 2, { polling: 100 });
+      expect(await historyRows(page)).toEqual([
+        ["Markdown", "naplango"],
+        ["Codex command", "naplango"],
+      ]);
+      expect(await page.$eval("#spark-hist-h", (el) => el.textContent)).toBe("Handoff history · 2");
+
+      // An edit after the copies: the Codex Handoff's snapshot keeps the title and note as they were copied.
+      const edited = await fetch(`${url}/cc/sparks/${spark.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "Group the Feed", note: "Changed after the copies" }),
+      });
+      expect(edited.status).toBe(200);
+      await page.waitForFunction(() => document.querySelector("#spark-h")?.textContent === "Group the Feed", { polling: 100 });
+      const summary = 'tr[data-handoff="0"] + tr summary';
+      expect(await page.$eval(summary, (el) => el.textContent)).toContain("Show snapshot");
+      await page.click(summary);
+      await page.waitForFunction((s) => document.querySelector(s)?.textContent?.includes("Hide snapshot"), { polling: 100 }, summary);
+      const snapshot = await page.$eval('tr[data-handoff="0"] + tr .hh-dl', (dl) =>
+        Object.fromEntries([...dl.querySelectorAll("dt")].map((dt) => [dt.textContent, dt.nextElementSibling!.textContent])),
+      );
+      expect(snapshot).toEqual({ Title: title, Project: PROJECT, Note: note });
+      expect(await axe(page)).toEqual([]);
+
+      // The list row shows the last Handoff.
+      await page.goto(`${url}/sparks`, { waitUntil: "load" });
+      await page.waitForSelector(`tr[data-spark="${spark.id}"]`);
+      const cells = await page.$$eval(`tr[data-spark="${spark.id}"] td`, (tds) => tds.map((td) => td.textContent!.trim()));
+      expect(cells[2]).toBe("Handed off");
+      expect(cells[3]).toMatch(/^Markdown · (\d{1,2} [A-Z][a-z]{2}|[A-Z][a-z]{2} \d{1,2})$/);
+      expect(await axe(page)).toEqual([]);
+      await page.close();
+    },
+    60_000,
+  );
+
+  test(
+    "a Handoff not recorded offers Retry; a refused or missing clipboard opens the copy-by-hand dialog, which records the Handoff",
+    async () => {
+      const spark = await captured({ title: "Offline mode" });
+      const page = await browser!.newPage();
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.goto(`${url}/sparks/${spark.id}`, { waitUntil: "load" });
+      await page.waitForSelector("#handoff-btn");
+      await page.waitForFunction(() => document.querySelector(".hh-connection")?.textContent?.includes("Live"), { polling: 100 });
+      await stubClipboard(page, "ok");
+
+      // The post fails: the text was copied, the toast says the Handoff was not recorded, with Retry.
+      await page.setRequestInterception(true);
+      const failHandoffs = (req: import("puppeteer-core").HTTPRequest) =>
+        void (req.method() === "POST" && req.url().endsWith("/handoffs") ? req.abort() : req.continue());
+      page.on("request", failHandoffs);
+      await openMenu(page);
+      await chooseItem(page, "Copy omp command");
+      await page.waitForFunction(() => document.querySelector(".hh-toast-region")?.textContent?.includes("Copied, but the Handoff was not recorded"), { polling: 100 });
+      expect((await copies(page)).map((c) => c.during)).toEqual(["click"]);
+      expect((await copies(page))[0]!.text).toMatch(commandFor("omp", "# Offline mode"));
+      expect(await statusWord(page)).toBe("Captured");
+      expect(await page.$("tr[data-handoff]")).toBeNull();
+      expect(await axe(page)).toEqual([]);
+      page.off("request", failHandoffs);
+      await page.setRequestInterception(false);
+      const retry = await page.waitForSelector("xpath/.//section[contains(@class, 'hh-toast-region')]//button[normalize-space(.)='Retry']");
+      await retry!.click();
+      await page.waitForFunction(() => document.querySelector(".hh-toast-region")?.textContent?.includes("omp command copied · Handoff recorded"), { polling: 100 });
+      await page.waitForFunction(() => document.querySelector(".hh-page-head .hh-badge")?.textContent?.trim() === "Handed off", { polling: 100 });
+      expect(await historyRows(page)).toEqual([["omp command", "No project"]]);
+
+      // The clipboard refuses: the dialog shows the exact text, selected, with the ⌘C hint and Done; the Handoff is recorded.
+      await stubClipboard(page, "refuse");
+      await openMenu(page);
+      expect((await menuItems(page))[0]).toBe("Copy omp command Last used");
+      await chooseItem(page, "Copy Claude Code command");
+      await page.waitForSelector("dialog[open] #handoff-hand-text");
+      const shown = await page.$eval("#handoff-hand-text", (el) => {
+        const field = el as HTMLTextAreaElement;
+        return { value: field.value, readOnly: field.readOnly, focused: document.activeElement === field, start: field.selectionStart, end: field.selectionEnd };
+      });
+      expect(shown.value).toMatch(commandFor("claude", "# Offline mode"));
+      expect(shown).toMatchObject({ readOnly: true, focused: true, start: 0, end: shown.value.length });
+      expect(await copies(page)).toEqual([{ text: shown.value, during: "click" }]);
+      expect(await page.$eval("dialog[open]", (el) => el.textContent)).toContain("Copy it with ⌘C (or Ctrl+C)");
+      expect(await page.$eval("#handoff-hand-h", (el) => el.textContent)).toBe("Copy the Claude Code command");
+      await page.waitForFunction(() => document.querySelector("dialog[open]")?.textContent?.includes("Handoff recorded."), { polling: 100 });
+      await page.waitForFunction(() => document.querySelectorAll("tr[data-handoff]").length === 2, { polling: 100 });
+      expect((await historyRows(page))[0]).toEqual(["Claude Code command", "No project"]);
+      expect(await toastText(page)).not.toContain("Claude Code command copied");
+      expect(await axe(page)).toEqual([]);
+      await clickButton(page, "Done");
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"), { polling: 100 });
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("handoff-btn");
+
+      // No clipboard at all (plain HTTP on another device): the same dialog, here for markdown; Escape closes it.
+      await stubClipboard(page, "missing");
+      await openMenu(page);
+      await page.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", { polling: 100 });
+      await page.keyboard.press("End");
+      await page.waitForFunction(() => document.activeElement?.textContent?.includes("Copy as markdown"), { polling: 100 });
+      await page.keyboard.press("Enter");
+      await page.waitForSelector("dialog[open] #handoff-hand-text");
+      expect(await page.$eval("#handoff-hand-text", (el) => (el as HTMLTextAreaElement).value)).toBe("# Offline mode");
+      await page.waitForFunction(() => document.querySelectorAll("tr[data-handoff]").length === 3, { polling: 100 });
+      await page.keyboard.press("Escape");
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"), { polling: 100 });
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("handoff-btn");
+      await page.close();
+    },
+    60_000,
+  );
+
+  test(
+    "a Dropped Spark has no Handoff menu; its empty history says to restore it",
+    async () => {
+      const spark = await captured({ title: "Set aside for now" });
+      const dropped = await fetch(`${url}/cc/sparks/${spark.id}/status`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ to: "dropped" }) });
+      expect(dropped.status).toBe(200);
+      const page = await browser!.newPage();
+      await page.setViewport({ width: 1440, height: 900 });
+      await page.goto(`${url}/sparks/${spark.id}`, { waitUntil: "load" });
+      await page.waitForFunction(() => document.querySelector(".hh-page-head .hh-badge")?.textContent?.trim() === "Dropped");
+      expect(await page.$("#handoff-btn")).toBeNull();
+      expect(await buttons(page)).toEqual(["Restore", "Delete…"]);
+      expect(await page.$eval("[aria-labelledby=spark-hist-h]", (el) => el.textContent)).toContain("Restore the Spark to hand it off.");
+      expect(await axe(page)).toEqual([]);
+      await clickButton(page, "Restore");
+      await page.waitForSelector("#handoff-btn");
+      expect(await page.$eval("[aria-labelledby=spark-hist-h]", (el) => el.textContent)).toContain("No Handoffs yet. Copy the Spark from Handoff to record the first.");
       await page.close();
     },
     30_000,

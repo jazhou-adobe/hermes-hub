@@ -7,6 +7,7 @@ import { HubError } from "../errors.ts";
 import { canonicalJson, hubChecks, oversizedAttachment } from "../schema/checks.ts";
 import { effectivePolicy } from "../schema/policy.ts";
 import { DEFAULT_SETTINGS, mergeSettings, type HubSettings } from "../settings.ts";
+import { SPARK_AGENTS, sparkMarkdown, type SparkAgent } from "../spark-handoff.ts";
 import type {
   Answer,
   AnyAnswer,
@@ -345,7 +346,7 @@ export type HubEvent =
   | { type: "spark"; id: string; change: SparkChange };
 
 /** What happened to a Spark, on the `spark` event. */
-export type SparkChange = "captured" | "edited" | "status" | "deleted";
+export type SparkChange = "captured" | "edited" | "status" | "handoff" | "deleted";
 
 /** A Spark's status (sparks spec: Status). */
 export type SparkStatus = "captured" | "handed_off" | "dropped";
@@ -354,7 +355,7 @@ export type SparkStatus = "captured" | "handed_off" | "dropped";
 export interface SparkHandoff {
   at: string;
   form: "markdown" | "agent_command";
-  agent: "claude" | "codex" | "omp" | null;
+  agent: SparkAgent | null;
   title: string;
   note: string;
   project: string | null;
@@ -378,6 +379,13 @@ export interface SparkView extends SparkRow {
 /** A row of `GET /cc/sparks`: the Spark and its last Handoff, if any. */
 export interface SparkListEntry extends SparkRow {
   last_handoff: Pick<SparkHandoff, "at" | "form" | "agent"> | null;
+}
+
+/** `POST /cc/sparks/<id>/handoffs`: the Handoff recorded, the markdown it copies, and the Spark after it. */
+export interface SparkHandoffResult {
+  handoff: SparkHandoff;
+  markdown: string;
+  spark: SparkView;
 }
 
 /** `GET /cc/sparks`: newest captured first, with the count of Sparks per status. */
@@ -1346,6 +1354,31 @@ export class Engine {
     this.db.query("UPDATE sparks SET status = ?, updated_at = ? WHERE id = ?").run(to, this.now(), id);
     this.emit([{ type: "spark", id, change: "status" }]);
     return this.spark(id);
+  }
+
+  /**
+   * `POST /cc/sparks/<id>/handoffs` `{form, agent?}` (sparks spec: Handoffs): records a Handoff with a snapshot of
+   * the stored title, note and project; a Captured Spark becomes Handed off. Refused while Dropped (`spark_dropped`,
+   * before the body is looked at, as an edit is).
+   */
+  handOffSpark(id: string, input: unknown): SparkHandoffResult {
+    const row = this.sparkRow(id);
+    if (row.status === "dropped") throw new HubError("spark_dropped", "Restore the Spark before handing it off", { id });
+    const form = isObject(input) ? input.form : undefined;
+    if (form !== "markdown" && form !== "agent_command") throw new HubError("invalid_spark", "form must be markdown or agent_command", { field: "form" });
+    const agent = isObject(input) ? (input.agent ?? null) : null;
+    if (form === "agent_command" ? !SPARK_AGENTS.includes(agent as SparkAgent) : agent !== null) {
+      throw new HubError("invalid_spark", form === "agent_command" ? "agent must be claude, codex or omp" : "a markdown Handoff has no agent", { field: "agent" });
+    }
+    const handoff: SparkHandoff = { at: this.now(), form, agent: agent as SparkAgent | null, title: row.title, note: row.note, project: row.project };
+    this.db.transaction(() => {
+      this.db
+        .query("INSERT INTO spark_handoffs (spark_id, at, form, agent, title, note, project) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(id, handoff.at, handoff.form, handoff.agent, handoff.title, handoff.note, handoff.project);
+      if (row.status === "captured") this.db.query("UPDATE sparks SET status = 'handed_off', updated_at = ? WHERE id = ?").run(handoff.at, id);
+    })();
+    this.emit([{ type: "spark", id, change: "handoff" }]);
+    return { handoff, markdown: sparkMarkdown(row), spark: this.spark(id) };
   }
 
   /** `POST /cc/sparks/<id>/delete`: only while Dropped; removes the Spark, its Handoff history and its search entry. */

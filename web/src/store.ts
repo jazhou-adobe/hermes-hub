@@ -10,12 +10,10 @@ import { effectivePolicy } from "../../src/schema/policy.ts";
 
 export type Connection = "connecting" | "live" | "reconnecting" | "offline";
 
-export interface Toast {
-  id: number;
-  kind: "new" | "lock" | "suggestion";
-  roundId: string;
-  text: string;
-}
+export type Toast =
+  | { id: number; kind: "new" | "lock" | "suggestion"; roundId: string; text: string }
+  /** A Handoff's outcome: copied and recorded, or copied but not recorded (`retry` records it again). */
+  | { id: number; kind: "handoff"; text: string; retry: (() => void) | null };
 
 export interface State {
   rounds: FeedRoundView[];
@@ -127,9 +125,18 @@ export function announce(text: string): void {
 let toastId = 0;
 const MAX_TOASTS = 4;
 
-function pushToast(kind: Toast["kind"], roundId: string, text: string): void {
+function pushToast(kind: "new" | "lock" | "suggestion", roundId: string, text: string): void {
   if (!state.settings.toasts) return;
   set({ toasts: [...state.toasts, { id: ++toastId, kind, roundId, text }].slice(-MAX_TOASTS) });
+}
+
+/**
+ * The outcome of a Handoff the Human just chose (sparks spec: How copying works), also announced. It confirms their
+ * own action, so it shows whatever the Settings toasts switch (New Round, Lock in 15 s, Suggestion ready) says.
+ */
+export function handoffToast(text: string, retry: (() => void) | null = null): void {
+  set({ toasts: [...state.toasts, { id: ++toastId, kind: "handoff" as const, text, retry }].slice(-MAX_TOASTS) });
+  announce(text);
 }
 
 export function dismissToast(id: number): void {

@@ -6,6 +6,7 @@ import { Icon } from "../icons.tsx";
 import { Markdown } from "../markdown.tsx";
 import { linkClick, navigate } from "../router.ts";
 import { announce, useStore } from "../store.ts";
+import { HandoffHistory, HandoffMenu } from "./Handoff.tsx";
 import { projectFolder, SparkStatusBadge, sparkStatusWord } from "./status.tsx";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -333,6 +334,7 @@ export function SparkPage({ id }: { id: string }) {
           </>
         ) : (
           <>
+            <HandoffMenu spark={current} onSpark={setSpark} />
             {current.status === "handed_off" ? (
               <button type="button" className="hh-button" disabled={busy} onClick={() => move("captured", "Spark set back · Captured")}>
                 <Icon name="arrow-left" /> Set back to Captured
@@ -472,6 +474,7 @@ export function SparkPage({ id }: { id: string }) {
           </dl>
         </section>
       </div>
+      <HandoffHistory spark={current} />
       <dialog
         ref={dialog}
         className="hh-dialog"

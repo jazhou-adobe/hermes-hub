@@ -4,7 +4,7 @@ import { dayTime, plural } from "../format.ts";
 import { Icon } from "../icons.tsx";
 import { linkClick } from "../router.ts";
 import { announce, refreshSparks, sparkCaptured, useStore } from "../store.ts";
-import { projectFolder, SparkStatusBadge } from "./status.tsx";
+import { handoffFormWord, projectFolder, SparkStatusBadge } from "./status.tsx";
 
 /** The Sparks list at /sparks (sparks spec, layout A · Pages): capture at the top, every Spark newest captured first. */
 export function Sparks() {
@@ -130,7 +130,10 @@ export function Sparks() {
                     </td>
                     <td>
                       {s.last_handoff ? (
-                        <span className="hh-mono-sm">{dayTime(s.last_handoff.at)}</span>
+                        <span className="hh-mono-sm">
+                          {handoffFormWord(s.last_handoff)} ·{" "}
+                          <time dateTime={s.last_handoff.at}>{new Date(s.last_handoff.at).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</time>
+                        </span>
                       ) : (
                         <span className="hh-body-sm">No Handoff yet</span>
                       )}
